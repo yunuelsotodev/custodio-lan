@@ -64,7 +64,8 @@ goto :install_python
 
 :use_system_python
 if not exist "%PY_EXE%" goto :install_python
-echo Using existing Python: %PY_EXE%
+set "PYTHON_EXE=%PY_EXE%"
+echo Using existing Python: %PYTHON_EXE%
 goto :create_venv
 
 :install_python

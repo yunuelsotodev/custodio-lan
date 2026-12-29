@@ -59,6 +59,31 @@ class InstallerScriptTests(unittest.TestCase):
         self.assertEqual(sorted(gotos - labels), [])
         self.assertEqual(sorted(labels - gotos), [])
 
+    def test_every_path_to_create_venv_defines_python_exe(self) -> None:
+        blocks = re.findall(
+            r"(?ms)^:([A-Za-z0-9_]+)\s*$\n(.*?)(?=^:[A-Za-z0-9_]+\s*$\n|\Z)",
+            self.normalized,
+        )
+        checked: set[str] = set()
+        for index, (label, body) in enumerate(blocks):
+            if label == "create_venv":
+                continue
+            reaches_create_venv = "goto :create_venv" in body.lower()
+            if not reaches_create_venv and index + 1 < len(blocks):
+                reaches_create_venv = blocks[index + 1][0] == "create_venv"
+            if not reaches_create_venv:
+                continue
+            checked.add(label)
+            self.assertRegex(
+                body,
+                r'set "PYTHON_EXE=',
+                f"El bloque :{label} llega a :create_venv sin definir PYTHON_EXE",
+            )
+        self.assertTrue(
+            {"no_venv", "use_system_python", "install_python"} <= checked,
+            f"Bloques revisados: {sorted(checked)}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
