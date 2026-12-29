@@ -29,6 +29,7 @@ from custodio_lan.slices.history.api import (
     HistoryExportError,
     HistoryService,
     RunRecord,
+    RunStatus,
     write_history_xlsx,
 )
 from custodio_lan.slices.settings.api import (
@@ -57,6 +58,7 @@ from custodio_lan.slices.tray.presentation import (
     format_run_detail,
     history_status_tone,
     matches_local_date,
+    matches_status_filter,
 )
 from custodio_lan.slices.tray.status_icons import StatusLightOverlay
 
@@ -74,6 +76,12 @@ _DEFAULT_PORTS: dict[SmtpSecurity, int] = {
     SmtpSecurity.STARTTLS: 587,
     SmtpSecurity.SSL: 465,
     SmtpSecurity.NONE: 25,
+}
+_HISTORY_STATUS_FILTERS: dict[str, RunStatus | None] = {
+    "Todos los estatus": None,
+    "Éxito": RunStatus.EXITO,
+    "En curso": RunStatus.EN_CURSO,
+    "Fallo": RunStatus.FALLO,
 }
 
 # clave, encabezado, ancho, alineación, ¿se estira?
@@ -164,6 +172,7 @@ class SettingsWindow:
         # Historial
         self._history_summary_var = tk.StringVar()
         self._history_filter_var = tk.StringVar(value="Todos los equipos")
+        self._history_status_filter_var = tk.StringVar(value="Todos los estatus")
         self._date_filter_summary_var = tk.StringVar(value="Fechas: todas")
 
         # Actualizaciones
@@ -703,6 +712,20 @@ class SettingsWindow:
             textvariable=self._date_filter_summary_var,
             style="Hint.TLabel",
         ).pack(side="left", padx=(10, 0))
+        ttk.Label(self._history_filter_row, text="Estatus:").pack(
+            side="left", padx=(16, 4)
+        )
+        self._history_status_combo = ttk.Combobox(
+            self._history_filter_row,
+            textvariable=self._history_status_filter_var,
+            values=list(_HISTORY_STATUS_FILTERS),
+            state="readonly",
+            width=16,
+        )
+        self._history_status_combo.bind(
+            "<<ComboboxSelected>>", self._on_status_filter_changed
+        )
+        self._history_status_combo.pack(side="left")
         ttk.Button(
             self._history_filter_row,
             text="Exportar Excel…",
@@ -1308,12 +1331,14 @@ class SettingsWindow:
         self._filter_label.pack_forget()
         self._history_filter_combo.pack_forget()
         self._prepare_history_columns(main_mode=False)
+        status_filter = self._selected_status_filter()
         runs = [
             run
             for run in self._history_service.list_runs()
             if matches_local_date(
                 run.started_at, self._date_filter_from, self._date_filter_to
             )
+            and matches_status_filter(run.status, status_filter)
         ]
         self._visible_local_runs = list(runs)
         self._visible_cluster_views = []
@@ -1393,6 +1418,7 @@ class SettingsWindow:
             self._history_filter_var.set(previous_label)
         selected_node = self._filter_node_by_label.get(previous_label)
 
+        status_filter = self._selected_status_filter()
         filtered_views = [
             view
             for view in all_views
@@ -1400,6 +1426,7 @@ class SettingsWindow:
             and matches_local_date(
                 view.run.started_at, self._date_filter_from, self._date_filter_to
             )
+            and matches_status_filter(view.run.status, status_filter)
         ]
         self._visible_cluster_views = list(filtered_views)
         self._visible_local_runs = []
@@ -1499,6 +1526,21 @@ class SettingsWindow:
     def _on_filter_changed(self, _event: object = None) -> None:
         if self._loaded.cluster.role is NodeRole.MAIN:
             self._refresh_main_history()
+
+    def _selected_status_filter(self) -> RunStatus | None:
+        return _HISTORY_STATUS_FILTERS.get(self._history_status_filter_var.get())
+
+    def _on_status_filter_changed(self, _event: object = None) -> None:
+        status_filter = self._selected_status_filter()
+        self.refresh_history()
+        if status_filter is None:
+            self._set_status("Filtro de estatus quitado.")
+        else:
+            self._set_status(
+                f"Historial filtrado por estatus: "
+                f"{self._history_status_filter_var.get()}. La exportación a Excel "
+                "respetará este filtro."
+            )
 
     # ------------------------------------------------------------------
     # Filtro por fecha y exportación a Excel

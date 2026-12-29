@@ -88,6 +88,14 @@ def matches_local_date(
     return True
 
 
+def matches_status_filter(
+    status: RunStatus,
+    status_filter: RunStatus | None,
+) -> bool:
+    """Comprueba si el estado coincide con el filtro (None = todos)."""
+    return status_filter is None or status is status_filter
+
+
 def run_duration_seconds(run: RunRecord) -> float:
     if run.finished_at is None:
         return 0.0

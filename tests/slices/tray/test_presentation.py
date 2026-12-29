@@ -28,6 +28,7 @@ from custodio_lan.slices.tray.presentation import (
     format_run_detail,
     history_status_tone,
     matches_local_date,
+    matches_status_filter,
 )
 
 
@@ -185,6 +186,15 @@ class PresentationTests(unittest.TestCase):
                 run.started_at, date.min, date.max
             )
         )
+
+    def test_status_filter_matches_status_or_allows_all(self) -> None:
+        self.assertTrue(matches_status_filter(RunStatus.EXITO, None))
+        self.assertTrue(matches_status_filter(RunStatus.FALLO, None))
+        self.assertTrue(matches_status_filter(RunStatus.EXITO, RunStatus.EXITO))
+        self.assertTrue(matches_status_filter(RunStatus.FALLO, RunStatus.FALLO))
+        self.assertTrue(matches_status_filter(RunStatus.EN_CURSO, RunStatus.EN_CURSO))
+        self.assertFalse(matches_status_filter(RunStatus.EXITO, RunStatus.FALLO))
+        self.assertFalse(matches_status_filter(RunStatus.EN_CURSO, RunStatus.EXITO))
 
     def test_history_export_builders_include_rows_and_failed_files(self) -> None:
         failure = FileFailure(
