@@ -21,6 +21,7 @@ from custodio_lan.slices.cluster.api import ClusterService
 from custodio_lan.slices.history.api import HistoryService
 from custodio_lan.slices.scheduling.api import SchedulerService
 from custodio_lan.slices.settings.api import AppSettings, SettingsService
+from custodio_lan.slices.uninstall.api import UninstallLauncher
 from custodio_lan.slices.tray.dispatcher import UiDispatcher
 from custodio_lan.slices.tray.window import SettingsWindow
 
@@ -39,6 +40,7 @@ class TrayApplication:
         coordinator: BackupCoordinator,
         scheduler: SchedulerService,
         cluster_service: ClusterService,
+        uninstall_launcher: UninstallLauncher,
         autostart: AutostartController,
         autostart_command: str,
         first_run: bool,
@@ -48,6 +50,7 @@ class TrayApplication:
         self._coordinator = coordinator
         self._scheduler = scheduler
         self._cluster_service = cluster_service
+        self._uninstall_launcher = uninstall_launcher
         self._autostart = autostart
         self._autostart_command = autostart_command
         self._first_run = first_run
@@ -91,6 +94,7 @@ class TrayApplication:
             pystray.MenuItem("Ver historial", self._tray_open_history),
             pystray.MenuItem("Ejecutar respaldo ahora", self._tray_run_now),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Desinstalar custodio-lan", self._tray_uninstall),
             pystray.MenuItem("Salir", self._tray_exit),
         )
         return pystray.Icon(
@@ -125,6 +129,9 @@ class TrayApplication:
             self._notify("Configura primero el respaldo antes de ejecutarlo.")
             self._dispatcher.post(lambda: self._window.show("config"))
 
+    def _tray_uninstall(self, _icon: object = None, _item: object = None) -> None:
+        self._dispatcher.post(self._request_uninstall)
+
     def _tray_exit(self, _icon: object = None, _item: object = None) -> None:
         self._dispatcher.post(self._request_exit)
 
@@ -142,6 +149,39 @@ class TrayApplication:
                 "Respaldo en curso",
                 "Hay un respaldo en curso. Espera a que termine para salir; "
                 "así se evita dejarlo interrumpido.",
+            )
+            return
+        self.shutdown()
+
+    def _request_uninstall(self) -> None:
+        if self._coordinator.is_busy:
+            self._window.show("history")
+            self._window.show_info(
+                "Respaldo en curso",
+                "Hay un respaldo en curso. Espera a que termine antes de desinstalar.",
+            )
+            return
+        self._window.show("config")
+        program_folder = str(self._uninstall_launcher.project_root)
+        message = (
+            "Se eliminarán la carpeta del programa (incluido .venv, código y lanzadores), "
+            "el inicio automático, la regla de firewall y los accesos directos estándar:\n\n"
+            f"{program_folder}\n\n"
+            "Se conservarán intactos:\n"
+            "• La configuración, el historial y los logs en %LOCALAPPDATA%\\custodio-lan\n"
+            "• Todos los respaldos guardados en el NAS\n\n"
+            "La aplicación se cerrará y Windows pedirá permisos de administrador. "
+            "¿Quieres continuar?"
+        )
+        if not self._window.ask_yes_no("Desinstalar custodio-lan", message):
+            return
+        try:
+            self._uninstall_launcher.launch()
+        except Exception as exc:
+            logger.exception("No se pudo iniciar el desinstalador")
+            self._window.show_error(
+                "Desinstalar custodio-lan",
+                f"No se pudo iniciar el desinstalador:\n{exc}",
             )
             return
         self.shutdown()

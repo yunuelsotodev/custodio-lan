@@ -36,9 +36,11 @@ La prohibición es absoluta para el código de producción y para cualquier scri
 - La configuración se guarda como versiones nuevas; nunca se sobrescribe la versión anterior.
 - No existe retención automática ni borrado de respaldos antiguos. El espacio en el NAS es responsabilidad del usuario.
 
-### Única excepción (pruebas)
+### Excepciones autorizadas
 
-Las pruebas unitarias pueden usar directorios temporales aislados y desechables bajo el directorio temporal del sistema, administrados por el propio test. Esas rutas nunca deben ser configurables ni apuntar a rutas reales del usuario o del NAS.
+**Pruebas:** las pruebas unitarias pueden usar directorios temporales aislados y desechables bajo el directorio temporal del sistema, administrados por el propio test. Esas rutas nunca deben ser configurables ni apuntar a rutas reales del usuario o del NAS.
+
+**Desinstalador (autorizado explícitamente por el usuario):** la acción *Desinstalar custodio-lan* del menú de bandeja, tras confirmación del usuario, puede eliminar únicamente los componentes instalados de la aplicación: la carpeta del programa (código, lanzadores, documentación y `.venv`), los accesos directos estándar con nombre `custodio-lan.lnk`, el valor de autoarranque propio (`custodio-lan`) y la regla de firewall propia (`custodio-lan`). La eliminación vive exclusivamente en el script externo `custodio-lan-uninstall.cmd`; el código Python de `src/` sigue sin operaciones de borrado (el slice `uninstall` solo copia el script a TEMP y lo lanza). El desinstalador **nunca** elimina la configuración, el historial, los logs (`%LOCALAPPDATA%\custodio-lan`), los respaldos del NAS ni datos del usuario.
 
 ### Verificación obligatoria
 
@@ -98,6 +100,7 @@ custodio-lan/
       cluster/            # rol main/user, HTTP/UDP LAN, estado e historial consolidado
       tray/               # bandeja del sistema y ventana de configuración
       autostart/          # inicio automático con Windows
+      uninstall/          # lanzador del desinstalador externo (no borra en Python)
     shared/               # utilidades transversales sin lógica de negocio
   tests/
     slices/
@@ -148,6 +151,7 @@ Reglas de dependencia:
 - Cada slice tiene pruebas unitarias propias; NAS, SMTP, reloj, bandeja y sistema operativo se sustituyen por dobles en memoria.
 - Casos obligatorios: lógica diferencial contra el último completo, un fallo no avanza la línea base, completo de recuperación cuando falta o está corrupto el completo inicial y vuelta a diferenciales contra él, historial append-only, correo ante fallo, cálculo semanal con cambio de horario, colisión de nombres sin sobrescritura, fallo a mitad de copia sin tocar archivos existentes, sincronización de clúster con clave correcta/incorrecta y descubrimiento, y guardia estática de no-borrado.
 - Las pruebas nunca usan el NAS real, correo real ni rutas reales del usuario.
+- El desinstalador externo debe tener pruebas que verifiquen que solo puede borrar la carpeta del programa y la integración propia, y nunca `%LOCALAPPDATA%\custodio-lan` ni rutas del NAS.
 - Mientras el usuario no autorice herramientas de calidad, se usa `unittest` y utilidades de la biblioteca estándar. No se instalan `pytest`, `ruff`, `mypy` ni similares por iniciativa propia.
 - Una tarea se considera terminada solo si las pruebas pasan, la guardia de no-borrado pasa y estas reglas se cumplen.
 
@@ -157,6 +161,7 @@ Reglas de dependencia:
 - **Ejecuciones perdidas**: se recuperan en cuanto sea posible y el historial registra la razón de inicio (`programada`, `recuperada_por_omision` o `manual`) con la fecha programada original y el motivo del retraso cuando aplique.
 - **NAS**: la contraseña del NAS es opcional (en blanco si no existe o no se necesita); el destino se compone de ruta base + nombre de carpeta de destino.
 - **Clúster**: roles main/user; conexión por IP/puerto manual y descubrimiento automático en la LAN (ambos); clave de conexión obligatoria; el main consolida el historial de todos incluido el propio y muestra equipo, usuario de Windows y estado de conexión.
+- **Desinstalación**: opción *Desinstalar custodio-lan* en el menú de bandeja con confirmación; desinstalación completa segura (elimina programa, `.venv`, autoarranque, regla de firewall y accesos directos estándar; conserva `%LOCALAPPDATA%\custodio-lan` y todos los respaldos del NAS). Requiere permisos de administrador para la regla de firewall.
 
 ## 12. Clúster LAN main/user
 

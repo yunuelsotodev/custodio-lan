@@ -1287,3 +1287,9 @@ class SettingsWindow:
 
     def show_warning(self, title: str, message: str) -> None:
         messagebox.showwarning(title, message, parent=self.root)
+
+    def show_error(self, title: str, message: str) -> None:
+        messagebox.showerror(title, message, parent=self.root)
+
+    def ask_yes_no(self, title: str, message: str) -> bool:
+        return bool(messagebox.askyesno(title, message, parent=self.root, icon="warning"))

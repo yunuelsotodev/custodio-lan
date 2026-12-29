@@ -47,3 +47,7 @@ Requirements: Windows 10/11, Python 3.11+ and an Internet connection for the fir
 7. **Exit:** right-click the tray icon → *Salir*. If a backup is running, wait until it finishes.
 
 The tray menu also offers *Ver historial* and *Ejecutar respaldo ahora*.
+
+## Uninstall
+
+Right-click the tray icon → **Desinstalar custodio-lan** and confirm. It elevates to administrator, removes the program folder (including `.venv`), autostart, firewall rule and standard shortcuts, and keeps `%LOCALAPPDATA%\custodio-lan\` (settings, history, logs) and all NAS backups. You can also run `custodio-lan-uninstall.cmd` as administrator from the project root.

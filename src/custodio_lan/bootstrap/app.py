@@ -50,6 +50,7 @@ from custodio_lan.slices.settings.api import (
     parse_clock_time,
 )
 from custodio_lan.slices.settings.adapters.dpapi import DpapiSecretProtector
+from custodio_lan.slices.uninstall.api import UninstallLauncher
 
 logger = logging.getLogger(__name__)
 
@@ -220,6 +221,7 @@ def _run_application(data_dir: Path) -> int:
         coordinator=coordinator,
         scheduler=scheduler,
         cluster_service=cluster_service,
+        uninstall_launcher=UninstallLauncher(_project_root()),
         autostart=autostart,
         autostart_command=_autostart_command(),
         first_run=first_run,
