@@ -116,6 +116,7 @@ class SettingsWindow:
         self._run_details: dict[str, str] = {}
         self._filter_node_by_label: dict[str, str | None] = {}
         self._clients_by_iid: dict[str, ClusterClientView] = {}
+        self._clients_panel_visible = False
         self._auto_refresh_id: str | None = None
 
         # Respaldo
@@ -569,13 +570,45 @@ class SettingsWindow:
 
     # -------------------------- Tab Historial -------------------------
     def _build_history_tab(self) -> None:
-        parent = self._history_tab
+        # Divisor vertical: arriba el panel de equipos del clúster (main) y
+        # abajo el historial con su detalle. Arrastrar la barra reparte el
+        # espacio entre ambos.
+        self._history_split = tk.PanedWindow(
+            self._history_tab,
+            orient=tk.VERTICAL,
+            sashrelief=tk.RAISED,
+            sashwidth=8,
+            sashcursor="sb_v_double_arrow",
+            showhandle=False,
+            opaqueresize=True,
+            bd=0,
+        )
+        self._history_split.pack(fill="both", expand=True)
+        self._history_bottom = ttk.Frame(self._history_split)
 
         self._clients_frame = ttk.LabelFrame(
-            parent, text="Equipos del clúster (main)", padding=6
+            self._history_split, text="Equipos del clúster (main)", padding=6
         )
+        clients_actions = ttk.Frame(self._clients_frame)
+        clients_actions.pack(side="bottom", fill="x", pady=(4, 0))
+        ttk.Button(
+            clients_actions,
+            text="Editar apodo…",
+            command=self._on_edit_alias,
+        ).pack(side="left")
+        ttk.Label(
+            clients_actions,
+            text=(
+                "Selecciona un equipo y pulsa «Editar apodo…» (o doble clic). "
+                "Deja el apodo vacío para usar el nombre real. "
+                "Arrastra la barra inferior para cambiar el tamaño."
+            ),
+            style="Hint.TLabel",
+            wraplength=600,
+            justify="left",
+        ).pack(side="left", padx=(10, 0))
         clients_tree_frame = ttk.Frame(self._clients_frame)
-        clients_tree_frame.pack(fill="x")
+        clients_tree_frame.pack(side="top", fill="both", expand=True)
         self._clients_tree = ttk.Treeview(
             clients_tree_frame,
             columns=[column[0] for column in _CLIENT_COLUMNS],
@@ -592,26 +625,11 @@ class SettingsWindow:
             clients_tree_frame, orient="vertical", command=self._clients_tree.yview
         )
         self._clients_tree.configure(yscrollcommand=clients_scroll.set)
-        self._clients_tree.pack(side="left", fill="x", expand=True)
+        self._clients_tree.pack(side="left", fill="both", expand=True)
         clients_scroll.pack(side="right", fill="y")
         self._clients_tree.bind("<Double-Button-1>", self._on_edit_alias)
-        clients_actions = ttk.Frame(self._clients_frame)
-        clients_actions.pack(fill="x", pady=(4, 0))
-        ttk.Button(
-            clients_actions,
-            text="Editar apodo…",
-            command=self._on_edit_alias,
-        ).pack(side="left")
-        ttk.Label(
-            clients_actions,
-            text=(
-                "Selecciona un equipo y pulsa «Editar apodo…» (o doble clic). "
-                "Deja el apodo vacío para usar el nombre real."
-            ),
-            style="Hint.TLabel",
-        ).pack(side="left", padx=(10, 0))
 
-        self._history_toolbar = ttk.Frame(parent)
+        self._history_toolbar = ttk.Frame(self._history_bottom)
         self._history_toolbar.pack(fill="x", pady=(0, 8))
         ttk.Button(
             self._history_toolbar, text="Actualizar", command=self.refresh_history
@@ -639,7 +657,7 @@ class SettingsWindow:
             command=self._on_copy_detail,
         ).pack(side="right")
 
-        tree_frame = ttk.Frame(parent)
+        tree_frame = ttk.Frame(self._history_bottom)
         tree_frame.pack(fill="both", expand=True, pady=(0, 8))
         self._tree = ttk.Treeview(
             tree_frame,
@@ -662,7 +680,7 @@ class SettingsWindow:
         self._tree.bind("<<TreeviewSelect>>", self._on_select_run)
 
         detail_frame = ttk.LabelFrame(
-            parent, text="Detalle de la ejecución seleccionada", padding=6
+            self._history_bottom, text="Detalle de la ejecución seleccionada", padding=6
         )
         detail_frame.pack(fill="both", expand=True)
         self._detail_text = tk.Text(
@@ -674,6 +692,8 @@ class SettingsWindow:
         self._detail_text.configure(yscrollcommand=detail_scroll.set)
         self._detail_text.pack(side="left", fill="both", expand=True)
         detail_scroll.pack(side="right", fill="y")
+
+        self._history_split.add(self._history_bottom, minsize=170, stretch="always")
 
     # ------------------------------------------------------------------
     # Formulario de respaldo
@@ -1178,8 +1198,28 @@ class SettingsWindow:
                 displaycolumns=[column[0] for column in _HISTORY_COLUMNS if column[0] != "equipo"]
             )
 
+    def _show_clients_panel(self) -> None:
+        if self._clients_panel_visible:
+            return
+        panes = {str(pane) for pane in self._history_split.panes()}
+        if str(self._history_bottom) in panes:
+            self._history_split.forget(self._history_bottom)
+        self._history_split.add(self._clients_frame, minsize=90, stretch="never")
+        self._history_split.add(self._history_bottom, minsize=170, stretch="always")
+        self._clients_panel_visible = True
+
+    def _hide_clients_panel(self) -> None:
+        if not self._clients_panel_visible:
+            return
+        panes = {str(pane) for pane in self._history_split.panes()}
+        if str(self._clients_frame) in panes:
+            self._history_split.forget(self._clients_frame)
+        if str(self._history_bottom) not in panes:
+            self._history_split.add(self._history_bottom, minsize=170, stretch="always")
+        self._clients_panel_visible = False
+
     def _refresh_local_history(self) -> None:
-        self._clients_frame.pack_forget()
+        self._hide_clients_panel()
         self._filter_label.pack_forget()
         self._history_filter_combo.pack_forget()
         self._prepare_history_columns(main_mode=False)
@@ -1201,10 +1241,7 @@ class SettingsWindow:
             self._set_detail_text("")
 
     def _refresh_main_history(self) -> None:
-        if not self._clients_frame.winfo_manager():
-            self._clients_frame.pack(
-                side="top", fill="x", pady=(0, 8), before=self._history_toolbar
-            )
+        self._show_clients_panel()
         if not self._filter_label.winfo_manager():
             self._filter_label.pack(
                 side="left", padx=(16, 4), before=self._history_summary_label
