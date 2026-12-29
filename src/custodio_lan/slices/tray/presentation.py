@@ -60,13 +60,16 @@ def run_duration_seconds(run: RunRecord) -> float:
 
 
 def format_history_row(run: RunRecord) -> tuple[str, ...]:
+    files = f"{run.files_copied} copiados / {run.files_unchanged} sin cambios"
+    if run.files_failed:
+        files += f" / {run.files_failed} con error"
     return (
         format_local_short(run.started_at),
         TYPE_LABELS.get(run.run_type, run.run_type.value),
         STATUS_LABELS.get(run.status, run.status.value),
         REASON_LABELS.get(run.start_reason, run.start_reason.value),
         format_duration(run_duration_seconds(run)),
-        f"{run.files_copied} copiados / {run.files_unchanged} sin cambios",
+        files,
         format_bytes(run.bytes_copied),
     )
 
@@ -117,11 +120,18 @@ def format_run_detail(run: RunRecord) -> str:
         [
             f"Archivos copiados: {run.files_copied}",
             f"Archivos sin cambios: {run.files_unchanged}",
+            f"Archivos con error: {run.files_failed}",
             f"Bytes copiados: {run.bytes_copied} ({format_bytes(run.bytes_copied)})",
             f"Carpeta de la ejecución: {run.run_dir or 'No disponible'}",
             f"Manifiesto: {run.manifest_path or 'No disponible'}",
         ]
     )
+    if run.failed_files:
+        lines.append("Archivos que no se pudieron copiar:")
+        lines.extend(
+            f"  - {failure.source_path}: {failure.error_type}: {failure.error_message}"
+            for failure in run.failed_files
+        )
     if run.error_type or run.error_message:
         lines.append(f"Error: {run.error_type or 'Error'}: {run.error_message or ''}".rstrip())
     if run.recovered:

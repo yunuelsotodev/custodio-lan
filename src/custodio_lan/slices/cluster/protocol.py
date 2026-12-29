@@ -15,6 +15,7 @@ from custodio_lan.slices.cluster.models import (
     SERVICE_NAME,
 )
 from custodio_lan.slices.history.api import (
+    FileFailure,
     NotificationStatus,
     RunRecord,
     RunStatus,
@@ -67,6 +68,16 @@ def run_to_dict(record: RunRecord) -> dict[str, Any]:
         ),
         "notification_error": record.notification_error,
         "recovered": record.recovered,
+        "files_failed": record.files_failed,
+        "failed_files": [
+            {
+                "source_path": failure.source_path,
+                "relative_path": failure.relative_path,
+                "error_type": failure.error_type,
+                "error_message": failure.error_message,
+            }
+            for failure in record.failed_files
+        ],
     }
 
 
@@ -135,6 +146,27 @@ def run_from_dict(data: Any) -> RunRecord:
         raw_sources = data.get("source_paths", [])
         if not isinstance(raw_sources, list) or not all(isinstance(item, str) for item in raw_sources):
             raise ValueError("source_paths inválido")
+        raw_failed = data.get("failed_files", [])
+        if not isinstance(raw_failed, list):
+            raise ValueError("failed_files inválido")
+        failed_files: list[FileFailure] = []
+        for item in raw_failed:
+            if not isinstance(item, dict):
+                raise ValueError("failed_files inválido")
+            fields = [
+                item.get(key)
+                for key in ("source_path", "relative_path", "error_type", "error_message")
+            ]
+            if not all(isinstance(value, str) for value in fields):
+                raise ValueError("failed_files inválido")
+            failed_files.append(
+                FileFailure(
+                    source_path=fields[0],
+                    relative_path=fields[1],
+                    error_type=fields[2],
+                    error_message=fields[3],
+                )
+            )
         started_at = parse_iso(_require_nonempty_str(data, "started_at"))
         return RunRecord(
             run_id=_require_nonempty_str(data, "run_id"),
@@ -158,6 +190,8 @@ def run_from_dict(data: Any) -> RunRecord:
             notification_status=notification_status,
             notification_error=_optional_str(data, "notification_error"),
             recovered=_require_bool(data, "recovered"),
+            files_failed=_require_int(data, "files_failed"),
+            failed_files=tuple(failed_files),
         )
     except (KeyError, ValueError, TypeError) as exc:
         raise ValueError(f"Ejecución inválida: {exc}") from exc

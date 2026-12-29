@@ -37,6 +37,16 @@ class NotificationStatus(StrEnum):
 
 
 @dataclass(frozen=True)
+class FileFailure:
+    """Error al copiar un archivo concreto durante una ejecución."""
+
+    source_path: str
+    relative_path: str
+    error_type: str
+    error_message: str
+
+
+@dataclass(frozen=True)
 class RunStarted:
     run_id: str
     job_id: str
@@ -63,6 +73,8 @@ class RunFinished:
     error_type: str | None = None
     error_message: str | None = None
     recovered: bool = False
+    files_failed: int = 0
+    failed_files: tuple[FileFailure, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -88,6 +100,8 @@ class RunRecord:
     notification_status: NotificationStatus | None = None
     notification_error: str | None = None
     recovered: bool = False
+    files_failed: int = 0
+    failed_files: tuple[FileFailure, ...] = ()
 
 
 @dataclass(frozen=True)

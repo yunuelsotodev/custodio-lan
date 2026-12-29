@@ -14,6 +14,7 @@ from custodio_lan.slices.cluster.api import (
     run_to_dict,
 )
 from custodio_lan.slices.history.api import (
+    FileFailure,
     NotificationStatus,
     RunRecord,
     RunStatus,
@@ -58,6 +59,23 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(restored, original)
         self.assertEqual(run_fingerprint(restored), run_fingerprint(original))
 
+    def test_failed_files_roundtrip_through_cluster_protocol(self) -> None:
+        failure = FileFailure(
+            source_path=r"C:\Datos\bloqueado.txt",
+            relative_path="bloqueado.txt",
+            error_type="BackupCopyError",
+            error_message="Permiso denegado",
+        )
+        original = sample_run(files_failed=1, failed_files=(failure,))
+        restored = run_from_dict(run_to_dict(original))
+        self.assertEqual(restored, original)
+        self.assertEqual(restored.failed_files, (failure,))
+        # Compatibilidad con diccionarios de versiones anteriores sin los campos nuevos.
+        legacy = run_to_dict(sample_run())
+        legacy.pop("files_failed")
+        legacy.pop("failed_files")
+        self.assertEqual(run_from_dict(legacy), sample_run())
+
     def test_optional_fields_roundtrip_for_in_progress_run(self) -> None:
         original = sample_run(
             finished_at=None,
@@ -82,6 +100,9 @@ class ProtocolTests(unittest.TestCase):
             {**valid, "files_copied": True},
             {**valid, "source_paths": "no-lista"},
             {**valid, "notification_status": "raro"},
+            {**valid, "files_failed": "muchos"},
+            {**valid, "failed_files": "no-lista"},
+            {**valid, "failed_files": [{"source_path": "x"}]},
             {k: v for k, v in valid.items() if k != "run_id"},
             "no-es-objeto",
         ]

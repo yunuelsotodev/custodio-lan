@@ -6,6 +6,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from custodio_lan.slices.history.api import (
+    FileFailure,
     NotificationStatus,
     RunRecord,
     RunStatus,
@@ -88,6 +89,32 @@ class PresentationTests(unittest.TestCase):
         self.assertIn("Error: BackupCopyError: No se pudo copiar el archivo", detail)
         self.assertIn("Aviso por correo: Fallido: SMTP caído", detail)
         self.assertIn("Manifiesto:", detail)
+
+    def test_detail_shows_failed_files_and_errors(self) -> None:
+        failure = FileFailure(
+            source_path="C:\\Datos\\SSMS-Setup-ENU.exe",
+            relative_path="SSMS-Setup-ENU.exe",
+            error_type="BackupCopyError",
+            error_message="Error al copiar: [Errno 22] Invalid argument",
+        )
+        run = _run(
+            status=RunStatus.FALLO,
+            error_type="BackupCopyError",
+            error_message="No se pudieron copiar 1 archivo(s)",
+            files_failed=1,
+            failed_files=(failure,),
+        )
+        row = format_history_row(run)
+        self.assertIn("2 copiados / 5 sin cambios / 1 con error", row[5])
+        detail = format_run_detail(run)
+        self.assertIn("Archivos con error: 1", detail)
+        self.assertIn("Archivos que no se pudieron copiar:", detail)
+        self.assertIn(
+            "  - C:\\Datos\\SSMS-Setup-ENU.exe: BackupCopyError: "
+            "Error al copiar: [Errno 22] Invalid argument",
+            detail,
+        )
+        self.assertIn("Error: BackupCopyError: No se pudieron copiar 1 archivo(s)", detail)
 
     def test_notification_labels(self) -> None:
         self.assertEqual(format_notification(_run()), "No aplica")

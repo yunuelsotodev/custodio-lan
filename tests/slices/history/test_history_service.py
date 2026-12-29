@@ -9,6 +9,8 @@ from pathlib import Path
 
 from tests.support import FakeClock
 from custodio_lan.slices.history.api import (
+    FileFailure,
+    HistoryError,
     HistoryService,
     JsonlHistoryStore,
     NotificationStatus,
@@ -94,6 +96,71 @@ class HistoryServiceTests(unittest.TestCase):
         self.assertEqual(runs[1].status, RunStatus.EXITO)
         self.assertEqual(runs[1].files_copied, 2)
         self.assertEqual(runs[1].manifest_path, "\\\\NAS\\Respaldos\\run\\manifest.json")
+
+    def test_failed_files_are_persisted_and_reconstructed(self) -> None:
+        failures = (
+            FileFailure(
+                source_path="C:\\Datos\\secreto.xlsx",
+                relative_path="secreto.xlsx",
+                error_type="BackupCopyError",
+                error_message="No se pudo acceder al archivo: [Errno 13] Permiso denegado",
+            ),
+            FileFailure(
+                source_path="C:\\Datos\\bloqueado.txt",
+                relative_path="bloqueado.txt",
+                error_type="BackupCopyError",
+                error_message="Error al copiar: [Errno 22] Invalid argument",
+            ),
+        )
+        self.history.record_started(self._started("run-fail"))
+        self.history.record_finished(
+            RunFinished(
+                run_id="run-fail",
+                finished_at=self.t0 + timedelta(minutes=2),
+                status=RunStatus.FALLO,
+                duration_seconds=120.0,
+                files_copied=5,
+                files_unchanged=0,
+                bytes_copied=1024,
+                run_dir="\\\\NAS\\Respaldos\\run-fail",
+                manifest_path=None,
+                error_type="BackupCopyError",
+                error_message="No se pudieron copiar 2 archivo(s)",
+                files_failed=2,
+                failed_files=failures,
+            )
+        )
+        reloaded = HistoryService(JsonlHistoryStore(self.path), self.clock)
+        record = reloaded.list_runs()[0]
+        self.assertEqual(record.status, RunStatus.FALLO)
+        self.assertEqual(record.files_copied, 5)
+        self.assertEqual(record.files_failed, 2)
+        self.assertEqual(record.failed_files, failures)
+
+    def test_success_with_failed_files_is_rejected(self) -> None:
+        self.history.record_started(self._started())
+        failure = FileFailure(
+            source_path="C:\\Datos\\a.txt",
+            relative_path="a.txt",
+            error_type="BackupCopyError",
+            error_message="Acceso denegado",
+        )
+        with self.assertRaises(HistoryError):
+            self.history.record_finished(
+                RunFinished(
+                    run_id="run-1",
+                    finished_at=self.t0 + timedelta(minutes=1),
+                    status=RunStatus.EXITO,
+                    duration_seconds=60.0,
+                    files_copied=1,
+                    files_unchanged=0,
+                    bytes_copied=10,
+                    run_dir="\\\\NAS\\Respaldos\\run",
+                    manifest_path="\\\\NAS\\Respaldos\\run\\manifest.json",
+                    files_failed=1,
+                    failed_files=(failure,),
+                )
+            )
 
     def test_history_is_append_only(self) -> None:
         self.history.record_started(self._started())

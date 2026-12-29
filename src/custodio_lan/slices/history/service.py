@@ -12,6 +12,7 @@ from custodio_lan.shared.clock import Clock
 from custodio_lan.shared.time_utils import parse_iso, to_iso, to_utc
 from custodio_lan.slices.history.models import (
     BaselineReference,
+    FileFailure,
     HistoryError,
     NotificationStatus,
     RunFinished,
@@ -65,6 +66,12 @@ class HistoryService:
     def record_finished(self, finished: RunFinished) -> None:
         if finished.status not in (RunStatus.EXITO, RunStatus.FALLO):
             raise HistoryError("Un resultado final solo puede ser éxito o fallo")
+        if finished.status is RunStatus.EXITO and (
+            finished.files_failed > 0 or finished.failed_files
+        ):
+            raise HistoryError(
+                "Una ejecución con archivos que no se pudieron copiar no puede ser éxito"
+            )
         event = self._finished_event(finished)
         with self._lock:
             self._store.append(event)
@@ -103,6 +110,16 @@ class HistoryService:
             "error_type": finished.error_type,
             "error_message": finished.error_message,
             "recovered": finished.recovered,
+            "files_failed": finished.files_failed,
+            "failed_files": [
+                {
+                    "source_path": failure.source_path,
+                    "relative_path": failure.relative_path,
+                    "error_type": failure.error_type,
+                    "error_message": failure.error_message,
+                }
+                for failure in finished.failed_files
+            ],
         }
 
     # ------------------------------------------------------------------
@@ -139,6 +156,8 @@ class HistoryService:
                         error_type=finished.error_type,
                         error_message=finished.error_message,
                         recovered=finished.recovered,
+                        files_failed=finished.files_failed,
+                        failed_files=finished.failed_files,
                     )
                 elif kind == "notification_finished":
                     run_id = event.get("run_id")
@@ -269,6 +288,7 @@ class HistoryService:
         status = RunStatus(_require_str(event, "status"))
         if status not in (RunStatus.EXITO, RunStatus.FALLO):
             raise ValueError("estado final inválido")
+        failed_files = _parse_failed_files(event.get("failed_files", []))
         return RunFinished(
             run_id=_require_str(event, "run_id"),
             finished_at=to_utc(parse_iso(_require_str(event, "finished_at"))),
@@ -282,6 +302,8 @@ class HistoryService:
             error_type=_optional_str(event.get("error_type")),
             error_message=_optional_str(event.get("error_message")),
             recovered=bool(event.get("recovered", False)),
+            files_failed=int(event.get("files_failed", len(failed_files))),
+            failed_files=failed_files,
         )
 
 
@@ -294,3 +316,27 @@ def _require_str(event: dict[str, Any], key: str) -> str:
 
 def _optional_str(value: Any) -> str | None:
     return value if isinstance(value, str) else None
+
+
+def _parse_failed_files(raw: Any) -> tuple[FileFailure, ...]:
+    if not isinstance(raw, list):
+        raise ValueError("failed_files inválido")
+    failures: list[FileFailure] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("failed_files inválido")
+        values = [
+            item.get(key)
+            for key in ("source_path", "relative_path", "error_type", "error_message")
+        ]
+        if not all(isinstance(value, str) for value in values):
+            raise ValueError("failed_files inválido")
+        failures.append(
+            FileFailure(
+                source_path=values[0],
+                relative_path=values[1],
+                error_type=values[2],
+                error_message=values[3],
+            )
+        )
+    return tuple(failures)

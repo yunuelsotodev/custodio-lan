@@ -10,7 +10,11 @@ from uuid import uuid4
 from custodio_lan.shared.clock import Clock
 from custodio_lan.shared.file_ops import create_unique_directory, write_new_text
 from custodio_lan.shared.time_utils import to_iso, to_utc
-from custodio_lan.slices.backups.errors import BackupError, ManifestError
+from custodio_lan.slices.backups.errors import (
+    BackupCopyError,
+    BackupError,
+    ManifestError,
+)
 from custodio_lan.slices.backups.file_ops import ExclusiveFileCopier, scan_source
 from custodio_lan.slices.backups.manifest import load_manifest, write_manifest
 from custodio_lan.slices.backups.models import (
@@ -33,6 +37,7 @@ from custodio_lan.slices.backups.models import (
 )
 from custodio_lan.slices.backups.planner import plan_files
 from custodio_lan.slices.history.api import (
+    FileFailure,
     HistoryService,
     RunFinished,
     RunStarted,
@@ -47,6 +52,17 @@ def _new_run_id(started_at: datetime) -> str:
     return f"{started_at.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}"
 
 
+def _summarize_copy_failures(failures: tuple[FileFailure, ...]) -> str:
+    preview = failures[:3]
+    detail = "; ".join(
+        f"{item.source_path}: {item.error_type}: {item.error_message}"
+        for item in preview
+    )
+    remaining = len(failures) - len(preview)
+    suffix = f" (y {remaining} archivo(s) más)" if remaining > 0 else ""
+    return f"No se pudieron copiar {len(failures)} archivo(s): {detail}{suffix}"
+
+
 def _write_failure_marker(
     run_dir: Path,
     job_id: str,
@@ -55,23 +71,34 @@ def _write_failure_marker(
     finished_at: datetime,
     error_type: str,
     error_message: str,
+    failed_files: tuple[FileFailure, ...] = (),
 ) -> None:
     """Deja una marca nueva en la carpeta fallida para identificarla en el NAS."""
-    marker_text = "\n".join(
+    lines = [
+        "RESPALDO FALLIDO — ESTA CARPETA NO ES UN RESPALDO VÁLIDO",
+        f"Trabajo: {job_id}",
+        f"Ejecución: {run_id}",
+        f"Tipo: {run_type.value}",
+        f"Fecha del fallo: {to_iso(finished_at)}",
+        f"Error: {error_type}: {error_message}",
+    ]
+    if failed_files:
+        lines.append("")
+        lines.append(f"Archivos que no se pudieron copiar ({len(failed_files)}):")
+        for failure in failed_files:
+            lines.append(
+                f"  - {failure.source_path}: {failure.error_type}: "
+                f"{failure.error_message}"
+            )
+    lines.extend(
         [
-            "RESPALDO FALLIDO — ESTA CARPETA NO ES UN RESPALDO VÁLIDO",
-            f"Trabajo: {job_id}",
-            f"Ejecución: {run_id}",
-            f"Tipo: {run_type.value}",
-            f"Fecha del fallo: {to_iso(finished_at)}",
-            f"Error: {error_type}: {error_message}",
             "",
             "Los archivos .partial y las copias sin manifiesto se conservan sin borrar.",
             "No se debe restaurar nada desde esta carpeta.",
             "",
         ]
     )
-    write_new_text(run_dir / FAILED_MARKER_FILENAME, marker_text)
+    write_new_text(run_dir / FAILED_MARKER_FILENAME, "\n".join(lines))
 
 
 class BackupRunner:
@@ -167,6 +194,7 @@ class BackupRunner:
         files_copied = 0
         files_unchanged = 0
         bytes_copied = 0
+        failed_files: list[FileFailure] = []
 
         try:
             if preflight_error is not None:
@@ -209,9 +237,26 @@ class BackupRunner:
                     / source.destination_folder()
                     / Path(*relative.parts)
                 )
-                outcome = self._copier.copy_verified(
-                    scanned_file.absolute_path, staging_path, final_path
-                )
+                try:
+                    outcome = self._copier.copy_verified(
+                        scanned_file.absolute_path, staging_path, final_path
+                    )
+                except (BackupError, OSError) as exc:
+                    detail = str(exc).strip() or type(exc).__name__
+                    failed_files.append(
+                        FileFailure(
+                            source_path=str(scanned_file.absolute_path),
+                            relative_path=scanned_file.relative_path,
+                            error_type=type(exc).__name__,
+                            error_message=detail[:1000],
+                        )
+                    )
+                    logger.warning(
+                        "No se pudo copiar %s; se continúa con el siguiente archivo: %s",
+                        scanned_file.absolute_path,
+                        detail,
+                    )
+                    continue
                 entries.append(
                     ManifestEntry(
                         source_id=scanned_file.source_id,
@@ -225,6 +270,9 @@ class BackupRunner:
                 )
                 files_copied += 1
                 bytes_copied += outcome.size
+
+            if failed_files:
+                raise BackupCopyError(_summarize_copy_failures(tuple(failed_files)))
 
             finished_at = to_utc(self._clock.now_utc())
             manifest = RunManifest(
@@ -300,6 +348,7 @@ class BackupRunner:
             error_message = str(exc).strip() or error_type
             if len(error_message) > 2000:
                 error_message = error_message[:1997] + "..."
+            failed_tuple = tuple(failed_files)
             logger.exception(
                 "Falló el respaldo %s (%s): %s", job.job_id, run_type.value, error_message
             )
@@ -313,6 +362,7 @@ class BackupRunner:
                         finished_at,
                         error_type,
                         error_message[:1000],
+                        failed_tuple,
                     )
                 except Exception:
                     logger.exception(
@@ -334,6 +384,8 @@ class BackupRunner:
                         manifest_path=None,
                         error_type=error_type,
                         error_message=error_message,
+                        files_failed=len(failed_tuple),
+                        failed_files=failed_tuple,
                     )
                 )
             except Exception:
@@ -358,4 +410,6 @@ class BackupRunner:
                 source_paths=source_paths,
                 error_type=error_type,
                 error_message=error_message,
+                files_failed=len(failed_tuple),
+                failed_files=failed_tuple,
             )

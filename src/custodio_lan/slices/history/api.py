@@ -2,6 +2,7 @@
 
 from custodio_lan.slices.history.models import (
     BaselineReference,
+    FileFailure,
     HistoryError,
     NotificationStatus,
     RunFinished,
@@ -16,6 +17,7 @@ from custodio_lan.slices.history.store import JsonlHistoryStore
 
 __all__ = [
     "BaselineReference",
+    "FileFailure",
     "HistoryError",
     "HistoryService",
     "JsonlHistoryStore",

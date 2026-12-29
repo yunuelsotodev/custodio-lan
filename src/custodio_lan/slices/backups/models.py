@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from custodio_lan.slices.history.api import RunStatus, RunType, StartReason
+from custodio_lan.slices.history.api import FileFailure, RunStatus, RunType, StartReason
 
 MANIFEST_SCHEMA_VERSION = 1
 MANIFEST_FILENAME = "manifest.json"
@@ -181,6 +181,8 @@ class RunResult:
     source_paths: tuple[str, ...]
     error_type: str | None = None
     error_message: str | None = None
+    files_failed: int = 0
+    failed_files: tuple[FileFailure, ...] = ()
 
     @property
     def succeeded(self) -> bool:

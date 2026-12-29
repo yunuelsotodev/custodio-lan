@@ -58,6 +58,17 @@ def build_failure_email(config: SmtpConfig, report: FailureReport) -> EmailMessa
             f"Causa: {report.error_type}: {report.error_message}",
         ]
     )
+    if report.failed_files:
+        lines.extend(
+            [
+                "",
+                f"Archivos que no se pudieron copiar ({len(report.failed_files)}):",
+            ]
+        )
+        lines.extend(
+            f"  - {failure.source_path}: {failure.error_type}: {failure.error_message}"
+            for failure in report.failed_files
+        )
     if report.run_dir:
         lines.append(f"Carpeta de la ejecución fallida (no se borra): {report.run_dir}")
     lines.extend(

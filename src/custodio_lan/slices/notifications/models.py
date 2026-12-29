@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from custodio_lan.shared.errors import AppError
+from custodio_lan.slices.history.api import FileFailure
 
 
 class EmailSendError(AppError):
@@ -41,3 +42,4 @@ class FailureReport:
     error_type: str
     error_message: str
     run_dir: str | None = None
+    failed_files: tuple[FileFailure, ...] = ()

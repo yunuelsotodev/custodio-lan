@@ -142,6 +142,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(report.run_type, "completo")
         self.assertEqual(report.error_type, "BackupCopyError")
         self.assertIn("Fallo simulado", report.error_message)
+        self.assertEqual([item.relative_path for item in report.failed_files], ["b.txt"])
         self.assertEqual(report.sources, (str(self.source),))
         self.assertEqual(report.destination_root, str(self.destination))
         self.assertIn("Ejecución manual", report.reason_detail)

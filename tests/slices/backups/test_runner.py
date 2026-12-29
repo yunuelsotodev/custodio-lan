@@ -11,6 +11,7 @@ from pathlib import Path
 
 from tests.support import FailingCopier, FakeClock, UTC_ZONE
 from custodio_lan.slices.backups.api import (
+    BackupCopyError,
     BackupJobSpec,
     BackupRequest,
     BackupRunner,
@@ -267,9 +268,13 @@ class BackupRunnerTests(unittest.TestCase):
         self.assertFalse(failed.succeeded)
         self.assertEqual(failed.status, RunStatus.FALLO)
         self.assertEqual(failed.run_type, RunType.COMPLETO)
-        self.assertEqual(failed.files_copied, 1)  # a.txt se copió antes de fallar
+        # a.txt y c.txt se copian; b.txt falla y se salta al siguiente archivo.
+        self.assertEqual(failed.files_copied, 2)
+        self.assertEqual(failed.files_failed, 1)
+        self.assertEqual(failed.failed_files[0].relative_path, "sub/b.txt")
         self.assertEqual(failed.error_type, "BackupCopyError")
         self.assertIn("Fallo simulado", failed.error_message or "")
+        self.assertIn("No se pudieron copiar 1 archivo(s)", failed.error_message or "")
         assert failed.run_dir is not None
         failed_dir = Path(failed.run_dir)
         self.assertEqual(failed_dir.name, "20270104_190000_completo")
@@ -279,13 +284,25 @@ class BackupRunnerTests(unittest.TestCase):
         marker_text = marker.read_text(encoding="utf-8")
         self.assertIn("RESPALDO FALLIDO", marker_text)
         self.assertIn("BackupCopyError", marker_text)
+        self.assertIn("Archivos que no se pudieron copiar (1):", marker_text)
+        self.assertIn("b.txt", marker_text)
         self.assertTrue((failed_dir / "data/Documentos__src-docs/a.txt").is_file())
+        self.assertTrue((failed_dir / "data/Fotos__src-fotos/c.txt").is_file())
+        self.assertFalse((failed_dir / "data/Documentos__src-docs/sub/b.txt").exists())
         partials = list((failed_dir / ".staging").glob("*.partial"))
         self.assertEqual(len(partials), 1)
         self.assertEqual(partials[0].read_text(encoding="utf-8"), "contenido B v1")
         self.assertEqual(sentinel.read_text(encoding="utf-8"), "no tocar")
         self.assertIsNone(self.history.latest_baseline("respaldo-semanal"))
-        self.assertEqual(self.history.list_runs()[0].status, RunStatus.FALLO)
+        record = self.history.list_runs()[0]
+        self.assertEqual(record.status, RunStatus.FALLO)
+        self.assertEqual(record.files_copied, 2)
+        self.assertEqual(record.files_failed, 1)
+        self.assertEqual(
+            record.failed_files[0].source_path,
+            str(self.source_docs / "sub" / "b.txt"),
+        )
+        self.assertEqual(record.failed_files[0].relative_path, "sub/b.txt")
 
         self.clock.advance(3600)
         retry = self._run(self._runner())
@@ -299,6 +316,78 @@ class BackupRunnerTests(unittest.TestCase):
         self.assertEqual(len(list((failed_dir / ".staging").glob("*.partial"))), 1)
         self.assertEqual(sentinel.read_text(encoding="utf-8"), "no tocar")
         self.assertIsNotNone(self.history.latest_baseline("respaldo-semanal"))
+
+    def test_permission_error_skips_file_records_it_and_continues_with_rest(self) -> None:
+        attempted: list[str] = []
+
+        class PermissionDeniedCopier:
+            def __init__(self) -> None:
+                self._delegate = ExclusiveFileCopier()
+
+            def copy_verified(self, source_path, staging_path, final_path):
+                attempted.append(source_path.name)
+                if source_path.name == "b.txt":
+                    raise BackupCopyError(
+                        f"No se pudo acceder al archivo de origen {source_path}: "
+                        "[Errno 13] Permiso denegado"
+                    )
+                return self._delegate.copy_verified(source_path, staging_path, final_path)
+
+        failed = self._run(self._runner(PermissionDeniedCopier()))
+
+        # Se intentaron todos los archivos aunque b.txt fallara.
+        self.assertEqual(attempted, ["a.txt", "b.txt", "c.txt"])
+        self.assertFalse(failed.succeeded)
+        self.assertEqual(failed.status, RunStatus.FALLO)
+        self.assertEqual(failed.files_copied, 2)
+        self.assertEqual(failed.files_failed, 1)
+        self.assertEqual(len(failed.failed_files), 1)
+        failure = failed.failed_files[0]
+        self.assertEqual(failure.source_path, str(self.source_docs / "sub" / "b.txt"))
+        self.assertEqual(failure.relative_path, "sub/b.txt")
+        self.assertEqual(failure.error_type, "BackupCopyError")
+        self.assertIn("Permiso denegado", failure.error_message)
+        self.assertIn("No se pudieron copiar 1 archivo(s)", failed.error_message or "")
+        assert failed.run_dir is not None
+        failed_dir = Path(failed.run_dir)
+        self.assertFalse((failed_dir / "manifest.json").exists())
+        self.assertTrue((failed_dir / "data/Documentos__src-docs/a.txt").is_file())
+        self.assertTrue((failed_dir / "data/Fotos__src-fotos/c.txt").is_file())
+        self.assertFalse((failed_dir / "data/Documentos__src-docs/sub/b.txt").exists())
+        marker_text = (failed_dir / "FALLO.txt").read_text(encoding="utf-8")
+        self.assertIn("Archivos que no se pudieron copiar (1):", marker_text)
+        self.assertIn("Permiso denegado", marker_text)
+
+        record = self.history.list_runs()[0]
+        self.assertEqual(record.status, RunStatus.FALLO)
+        self.assertEqual(record.files_copied, 2)
+        self.assertEqual(record.files_failed, 1)
+        self.assertEqual(record.failed_files, (failure,))
+        self.assertIn("Permiso denegado", record.error_message or "")
+        self.assertIsNone(self.history.latest_baseline("respaldo-semanal"))
+
+    def test_multiple_copy_errors_continue_until_end_and_are_all_recorded(self) -> None:
+        class TwoFailuresCopier:
+            def __init__(self) -> None:
+                self._delegate = ExclusiveFileCopier()
+
+            def copy_verified(self, source_path, staging_path, final_path):
+                if source_path.name in ("a.txt", "c.txt"):
+                    raise BackupCopyError(f"Acceso denegado: {source_path.name}")
+                return self._delegate.copy_verified(source_path, staging_path, final_path)
+
+        failed = self._run(self._runner(TwoFailuresCopier()))
+        self.assertEqual(failed.status, RunStatus.FALLO)
+        self.assertEqual(failed.files_copied, 1)
+        self.assertEqual(failed.files_failed, 2)
+        self.assertEqual(
+            [item.relative_path for item in failed.failed_files],
+            ["a.txt", "c.txt"],
+        )
+        self.assertIn("No se pudieron copiar 2 archivo(s)", failed.error_message or "")
+        record = self.history.list_runs()[0]
+        self.assertEqual(record.files_failed, 2)
+        self.assertEqual(len(record.failed_files), 2)
 
     def test_run_directory_collision_uses_new_suffix_at_same_timestamp(self) -> None:
         first_failed = self._run(self._runner(FailingCopier("b.txt")))

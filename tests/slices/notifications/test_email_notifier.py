@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from unittest.mock import MagicMock, patch
 
+from custodio_lan.slices.history.api import FileFailure
 from custodio_lan.slices.notifications.api import (
     EmailSendError,
     FailureReport,
@@ -84,6 +85,24 @@ class EmailMessageTests(unittest.TestCase):
         self.assertIn("20270104_200005_diferencial", body)
         self.assertNotIn("SECRETO-SMTP-123", body)
         self.assertNotIn("SECRETO-SMTP-123", message["Subject"])
+
+    def test_failure_email_lists_files_that_could_not_be_copied(self) -> None:
+        from dataclasses import replace
+
+        failure = FileFailure(
+            source_path="C:\\Datos\\bloqueado.txt",
+            relative_path="bloqueado.txt",
+            error_type="BackupCopyError",
+            error_message="Permiso denegado",
+        )
+        message = build_failure_email(
+            _config(), replace(_report(), failed_files=(failure,))
+        )
+        body = message.get_content()
+        self.assertIn("Archivos que no se pudieron copiar (1):", body)
+        self.assertIn(
+            "  - C:\\Datos\\bloqueado.txt: BackupCopyError: Permiso denegado", body
+        )
 
     def test_notifier_delivers_message_to_transport(self) -> None:
         transport = _RecordingTransport()

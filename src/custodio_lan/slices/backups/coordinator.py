@@ -253,6 +253,7 @@ class BackupCoordinator:
             error_type=result.error_type or "Error",
             error_message=result.error_message or "Fallo desconocido",
             run_dir=result.run_dir,
+            failed_files=result.failed_files,
         )
 
     def _report_from_record(self, record: RunRecord) -> FailureReport:
@@ -271,6 +272,7 @@ class BackupCoordinator:
             error_type=record.error_type or "EjecucionInterrumpida",
             error_message=record.error_message or "La ejecución se interrumpió.",
             run_dir=record.run_dir,
+            failed_files=record.failed_files,
         )
 
     def _notify_failure(self, run_id: str, report: FailureReport) -> None:
