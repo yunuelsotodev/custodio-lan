@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gestor-backups"
+version = "1.0.0"
+description = "Gestor de respaldos diferenciales semanales para Windows con destino NAS"
+requires-python = ">=3.11"
+dependencies = [
+    "pystray==0.19.5",
+    "Pillow==13.0.0",
+    "six==1.17.0",
+]
+
+[project.gui-scripts]
+gestor-backups = "gestor_backups.bootstrap.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+gestor_backups = ["assets/*.png"]

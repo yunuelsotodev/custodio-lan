@@ -1,0 +1,177 @@
+# Reglas del proyecto — Gestor de Backups
+
+Estas reglas son obligatorias para todo el código, documentación y decisiones del proyecto. Si una petición o un atajo entra en conflicto con ellas, detenerse y preguntar antes de continuar.
+
+## 1. Resumen del producto
+
+- Aplicación de escritorio para **Windows 10/11**, escrita en **Python 3.11+**.
+- Se ejecuta en segundo plano desde la bandeja del sistema, con bajo consumo de CPU, memoria y disco.
+- El usuario programa sus respaldos **semanalmente**.
+- Los respaldos se copian desde carpetas locales elegidas por el usuario hacia una **carpeta compartida de red (NAS vía SMB/UNC)**. El acceso usa la sesión de Windows por defecto; el usuario puede indicar opcionalmente usuario y contraseña del NAS (si no hay contraseña se deja en blanco), protegidos con DPAPI y usados solo para rutas UNC.
+- Se registra un **histórico de éxitos y fallos**. Ante un fallo se envía un **correo electrónico** al usuario.
+- El tipo de respaldo es **diferencial clásico** (ver sección 3).
+- La app funciona en **clúster de red local**: en la configuración se elige rol **main** o **user** (ver sección 12). El main también hace sus propios respaldos y además centraliza el estado de conexión y el historial de todos los equipos; cada user conserva su historial local y lo sincroniza con el main.
+- La carpeta de destino se compone de una **ruta base en el NAS** y un **nombre de carpeta de destino** por equipo.
+- El acceso al NAS y la clave del clúster son opcionales/protegidos: la contraseña del NAS se deja en blanco si no existe o si la carpeta ya es accesible desde Windows.
+
+## 2. Regla de oro: la aplicación nunca borra nada
+
+La prohibición es absoluta para el código de producción y para cualquier script que opere sobre rutas reales del usuario o del NAS.
+
+### Prohibido en código de producción
+
+- Borrar archivos o carpetas por cualquier medio: `os.remove`, `os.unlink`, `os.rmdir`, `os.removedirs`, `Path.unlink`, `Path.rmdir`, `shutil.rmtree`, `send2trash` o equivalentes de terceros.
+- Sobrescribir, truncar o reemplazar archivos existentes: `os.replace`, `Path.replace`, `os.truncate`, modos de apertura `"w"`, `"w+"`, `"wb"`, `"r+"`, `"a+"` sobre archivos existentes, o cualquier API que escriba sobre un destino ya existente.
+- Mover archivos con `shutil.move` o renombrar pisando un destino existente.
+- Rotar, purgar, comprimir y reemplazar, aplicar políticas de retención o hacer limpieza automática de logs, historial, manifiestos, respaldos o archivos `.partial`.
+- Funciones de interfaz o API que ofrezcan "borrar", "limpiar", "vaciar", "purgar" o equivalentes.
+
+### Cómo se hace en su lugar
+
+- **"Mover" al NAS significa copiar**: los archivos de origen se abren en solo lectura y nunca se mueven, renombran, modifican ni borran.
+- Todo archivo nuevo se crea con modo exclusivo (`x`/`xb`). Si el destino ya existe, se elige una ruta versionada nueva (por ejecución/fecha) o la ejecución falla; nunca se sobrescribe.
+- Las copias se escriben primero como `.partial` y solo se finalizan cuando están verificadas. Para finalizar se permite renombrar un `.partial` creado por la misma ejecución hacia un nombre que **no exista**; jamás se usa un renombrado que reemplace un archivo existente.
+- Si una ejecución falla, los `.partial` y la carpeta de esa ejecución se dejan intactos; la carpeta se identifica con un archivo nuevo `FALLO.txt` y no se limpia. El historial registra el fallo.
+- El historial y los logs son **append-only** (solo se añaden líneas nuevas). Los manifiestos se crean como archivos nuevos.
+- La configuración se guarda como versiones nuevas; nunca se sobrescribe la versión anterior.
+- No existe retención automática ni borrado de respaldos antiguos. El espacio en el NAS es responsabilidad del usuario.
+
+### Única excepción (pruebas)
+
+Las pruebas unitarias pueden usar directorios temporales aislados y desechables bajo el directorio temporal del sistema, administrados por el propio test. Esas rutas nunca deben ser configurables ni apuntar a rutas reales del usuario o del NAS.
+
+### Verificación obligatoria
+
+Debe existir una prueba automatizada de arquitectura que inspeccione estáticamente `src/` y falle si aparecen las operaciones prohibidas. También debe existir una prueba de integración que confirme que archivos centinela en origen y destino permanecen intactos tras un respaldo fallido y tras uno exitoso.
+
+## 3. Respaldo diferencial clásico
+
+- Un trabajo de respaldo cubre una o más carpetas elegidas por el usuario y se dirige a una carpeta destino del NAS compuesta por ruta base + nombre de carpeta de destino (se valida el nombre y se rechazan rutas inseguras o nombres reservados de Windows).
+- El **primer respaldo** de un trabajo es **completo** y se convierte en la **única línea base**.
+- **Solo existe el completo inicial**: no hay completos periódicos ni nuevos completos posteriores. Todos los respaldos siguientes son diferenciales contra esa línea base.
+- Cada **respaldo diferencial** copia todos los archivos **nuevos o modificados desde el completo inicial exitoso** (no desde el diferencial anterior). Los archivos sin cambios no se vuelven a copiar.
+- Los archivos modificados se copian completos en la carpeta de la nueva ejecución. Nunca se modifica ni se sobrescribe una ejecución anterior.
+- Los archivos eliminados en origen **no se eliminan del NAS** ni se propaga ninguna sincronización destructiva.
+- Cada ejecución crea su propia carpeta nueva e inmutable con fecha/hora y tipo (`completo` o `diferencial`). Restaurar = último completo exitoso + último diferencial exitoso.
+- Solo una ejecución **completamente copiada y verificada** se marca como exitosa. Un fallo nunca actualiza la línea base ni los manifiestos de éxito.
+- La verificación de cada archivo copiado (al menos tamaño y huella de integridad) es requisito para marcarlo como exitoso.
+- El completo inicial nunca se borra ni se reemplaza. Si el completo inicial falla, el siguiente intento seguirá siendo completo hasta lograr la línea base; hasta entonces no se ejecutan diferenciales.
+
+## 4. Programación, segundo plano y recursos
+
+- La app vive en la bandeja del sistema, sin ventana de consola, y solo admite una instancia en ejecución.
+- La programación semanal es configurable por el usuario (día y hora), usando la zona horaria local de Windows.
+- **Ejecuciones perdidas**: si la hora semanal programada pasa mientras el equipo está apagado, la app no está en ejecución o el respaldo no pudo iniciarse, el trabajo se ejecuta **en cuanto sea posible** (al iniciar la app o al desaparecer el impedimento). Se ejecuta una sola vez por recuperación, sin encadenar varias ejecuciones por semanas perdidas; después se recalcula la próxima semana.
+- El historial registra siempre la **razón de inicio** de cada ejecución: `programada`, `recuperada_por_omision` (con la fecha/hora programada original y el motivo del retraso, por ejemplo equipo apagado o app no iniciada) o `manual` (solicitada por el usuario).
+- Nunca debe haber dos respaldos del mismo trabajo ejecutándose a la vez.
+- Bajo consumo: espera dirigida por eventos (sin bucles de sondeo activo), un respaldo a la vez, E/S en streaming por bloques (nunca cargar archivos completos en memoria), sin frameworks pesados.
+- El proceso en reposo debe consumir CPU prácticamente nula y mantenerse ligero en memoria.
+- Toda ejecución debe quedar registrada. Si el proceso se interrumpe a mitad de un respaldo, al siguiente arranque debe detectarse y registrarse como fallida.
+
+## 5. Historial y notificaciones
+
+- El historial es append-only y registra cada ejecución: trabajo, tipo, inicio, fin, duración, resultado (éxito/fallo), razón de inicio y detalle del motivo, archivos copiados/omitidos, bytes, destino y detalle del error si lo hubo.
+- Ante un fallo de respaldo se envía un correo al email configurado por el usuario con un resumen claro (trabajo, fecha, origen, destino y causa). Los éxitos no envían correo por defecto.
+- Si el envío del correo falla, se registra también ese fallo sin alterar el registro del respaldo.
+- Las credenciales (SMTP, NAS y clave del clúster) nunca se guardan en texto plano ni se escriben en logs, historial o correos. En Windows se protegen con DPAPI o el almacén seguro del sistema. La contraseña del NAS solo se usa para conexiones SMB a rutas UNC y puede quedar vacía si no existe o no se necesita.
+- El tráfico del clúster es HTTP solo para LAN de confianza (sin TLS); la clave compartida es obligatoria y se envía en la cabecera `X-Cluster-Key`. Nunca se expone el puerto del main a Internet.
+- Los mensajes de error y logs nunca exponen contraseñas, tokens ni rutas con credenciales embebidas.
+
+## 6. Arquitectura: Vertical Slice Architecture
+
+El código se organiza por **funcionalidades (slices)**, no por capas técnicas globales.
+
+```text
+gestor-backups/
+  AGENTS.md
+  docs/
+  pyproject.toml
+  src/gestor_backups/
+    bootstrap/            # composition root: arranque y cableado de dependencias
+    slices/
+      backups/            # completos, diferenciales, copia y verificación
+      scheduling/         # programación semanal y cálculo de próxima ejecución
+      history/            # registro append-only de ejecuciones
+      notifications/      # correo de fallos por SMTP
+      settings/           # configuración versionada del usuario
+      cluster/            # rol main/user, HTTP/UDP LAN, estado e historial consolidado
+      tray/               # bandeja del sistema y ventana de configuración
+      autostart/          # inicio automático con Windows
+    shared/               # utilidades transversales sin lógica de negocio
+  tests/
+    slices/
+    shared/
+    architecture/
+```
+
+Reglas de dependencia:
+
+- Cada slice es dueño de su lógica, modelos, puertos y adaptadores. Su superficie pública vive en `api.py` (comandos, consultas y DTOs); todo lo demás es interno.
+- Está prohibido importar módulos internos de otro slice. La integración entre slices se hace por su API pública o por eventos/contratos explícitos.
+- `shared/` solo contiene utilidades genéricas y estables (tiempo, rutas, logging, errores comunes). No contiene lógica de negocio ni se usa como cajón de sastre.
+- `bootstrap/` es el único lugar que conoce e instancia adaptadores concretos (sistema de archivos, reloj, SMTP, bandeja, DPAPI) y los inyecta en los slices.
+- La UI y el sistema operativo quedan detrás de puertos pequeños para poder probar los slices sin NAS, sin SMTP y sin Windows.
+- No crear carpetas globales tipo `models/`, `services/` o `utils/`.
+
+## 7. Reutilización de código
+
+- Antes de escribir algo nuevo, buscar una implementación existente en el mismo slice, en `shared/` o en la biblioteca estándar.
+- Si una lógica se necesita en dos slices, se reutiliza a través de la API pública del slice dueño o se extrae a `shared/` solo si es genérica y sin conocimiento de negocio.
+- No duplicar copia de archivos, verificación, manejo de errores, logging, fechas ni validación de configuración.
+- Preferir la biblioteca estándar antes que reinventar utilidades o añadir dependencias.
+- Refactorizar en cuanto aparezca duplicación real; no crear abstracciones prematuras para usos hipotéticos.
+
+## 8. Buenas prácticas de Python
+
+- Python 3.11+; estilo PEP 8; identificadores, módulos y tipos en inglés; interfaz, documentación y mensajes al usuario en español.
+- Tipado estático en todo el código; `dataclasses` para modelos, `Enum` para estados y tipos, `pathlib.Path` para rutas.
+- Fechas y horas siempre con zona horaria (`datetime` aware, `zoneinfo`); nunca fechas ingenuas.
+- Funciones pequeñas, con una sola responsabilidad; separar lógica pura de E/S; inyectar dependencias por constructor; evitar estado global mutable.
+- Excepciones explícitas y propias del dominio; nunca `except:` desnudo ni silenciar errores.
+- `logging` con UTF-8 para diagnóstico; nada de `print` en `src/`; nunca registrar secretos.
+- Uso de `with` para recursos; E/S en streaming; timeout en todas las operaciones de red.
+- Seguridad: sin `eval`, `exec`, `pickle` sobre datos externos, ni `subprocess` con `shell=True`; validar rutas y entradas; no descargar ni ejecutar código en tiempo de ejecución.
+- En Windows: rutas UNC y rutas largas deben manejarse correctamente; la app no muestra consola (`pythonw` o subsistema GUI).
+
+## 9. Dependencias: permiso obligatorio
+
+- Está prohibido instalar o añadir cualquier paquete o herramienta sin autorización explícita previa del usuario: `pip install`, `uv add`, `winget`, `choco`, `PyInstaller`, `pytest`, `ruff`, `mypy`, `pystray`, `Pillow`, etc.
+- Antes de pedir permiso hay que explicar: qué se quiere instalar, para qué, qué alternativa existe con la biblioteca estándar, si es dependencia de ejecución o de desarrollo y qué impacto tiene.
+- Una autorización cubre únicamente lo enumerado en esa petición; cualquier paquete adicional se consulta de nuevo.
+- Las dependencias aprobadas se registran en `docs/dependencias.md` con fecha, paquete, motivo y ámbito.
+- La aplicación en ejecución nunca instala, actualiza ni descarga dependencias.
+- Las pruebas nunca descargan paquetes ni dependen de servicios externos.
+
+## 10. Calidad y pruebas
+
+- Cada slice tiene pruebas unitarias propias; NAS, SMTP, reloj, bandeja y sistema operativo se sustituyen por dobles en memoria.
+- Casos obligatorios: lógica diferencial contra el último completo, un fallo no avanza la línea base, historial append-only, correo ante fallo, cálculo semanal con cambio de horario, colisión de nombres sin sobrescritura, fallo a mitad de copia sin tocar archivos existentes, sincronización de clúster con clave correcta/incorrecta y descubrimiento, y guardia estática de no-borrado.
+- Las pruebas nunca usan el NAS real, correo real ni rutas reales del usuario.
+- Mientras el usuario no autorice herramientas de calidad, se usa `unittest` y utilidades de la biblioteca estándar. No se instalan `pytest`, `ruff`, `mypy` ni similares por iniciativa propia.
+- Una tarea se considera terminada solo si las pruebas pasan, la guardia de no-borrado pasa y estas reglas se cumplen.
+
+## 11. Decisiones confirmadas
+
+- **Completos**: solo existe el completo inicial por trabajo; no hay completos periódicos ni nuevos completos posteriores.
+- **Ejecuciones perdidas**: se recuperan en cuanto sea posible y el historial registra la razón de inicio (`programada`, `recuperada_por_omision` o `manual`) con la fecha programada original y el motivo del retraso cuando aplique.
+- **NAS**: la contraseña del NAS es opcional (en blanco si no existe o no se necesita); el destino se compone de ruta base + nombre de carpeta de destino.
+- **Clúster**: roles main/user; conexión por IP/puerto manual y descubrimiento automático en la LAN (ambos); clave de conexión obligatoria; el main consolida el historial de todos incluido el propio y muestra equipo, usuario de Windows y estado de conexión.
+
+## 12. Clúster LAN main/user
+
+- **Rol**: la app debe preguntar si el equipo es `main` o `user`. Si no hay rol guardado, al arrancar se abre la pestaña *Conexión*; no se permiten respaldos programados hasta tener una configuración válida con rol.
+- **Main**:
+  - Realiza sus propios respaldos exactamente igual que un user (completo inicial + diferenciales, historial local, correo de fallos).
+  - Ejecuta un servidor HTTP ligero con la biblioteca estándar (`ThreadingHTTPServer`) en TCP `8765` por defecto (puerto configurable) y un respondedor UDP de descubrimiento en `8766` (constante `DEFAULT_DISCOVERY_PORT`).
+  - Expone `GET /api/v1/ping`, `POST /api/v1/heartbeat` y `POST /api/v1/history`; todas las rutas exigen la clave del clúster en `X-Cluster-Key` comparada en tiempo constante (`hmac.compare_digest`).
+  - Mantiene el registro de equipos (nombre de computadora, usuario de Windows, IP, en línea/sin conexión, respaldo en curso, última conexión) y el historial consolidado de todos los equipos, incluido el propio.
+  - La UI del main muestra el panel de equipos y el historial general con filtro por equipo.
+- **User**:
+  - Conserva su historial local sin cambios y lo envía al main cuando cambia su revisión.
+  - Envía heartbeats cada 15 s por defecto; un equipo se considera sin conexión tras 45 s sin heartbeat.
+  - Puede tener dirección manual del main (IP/nombre + puerto) y/o usar descubrimiento UDP. Si hay dirección manual se intenta primero y se recurre al descubrimiento si no responde; si está vacía, se usa el descubrimiento.
+  - Sigue respaldando localmente si el main no está disponible y reintenta la sincronización.
+- **Clave de conexión**: obligatoria en ambos roles; el main la genera o admite una elegida, la muestra en su pestaña *Conexión* para compartirla y los users deben introducir la misma. Se guarda cifrada con DPAPI. El descubrimiento UDP usa una huella SHA-256 de la clave, nunca la clave en claro.
+- **Historial consolidado del main**: se persiste en un log append-only (`cluster/events.jsonl`) con eventos de información de cliente, conexión/desconexión y ejecuciones remotas. Nunca se borran ejecuciones recibidas. La deduplicación usa `node_id` + `run_id` + huella de la ejecución; reenviar el mismo historial no añade líneas.
+- **Límites de seguridad**: HTTP sin TLS, solo LAN de confianza; sin dependencias externas nuevas (stdlib: `http.server`, `urllib.request`, `socket`). El main debe proteger su puerto; no se expone a Internet.
+- **Pruebas obligatorias del clúster**: protocolo y validación de payloads, presencia/desconexión, sincronización incremental y deduplicación, persistencia append-only tras reinicio, integración real en localhost con descubrimiento UDP y dirección manual, y rechazo por clave incorrecta.

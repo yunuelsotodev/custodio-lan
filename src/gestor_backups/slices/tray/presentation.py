@@ -1,0 +1,185 @@
+"""Funciones puras de presentación para la ventana de bandeja."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from gestor_backups.shared.formatting import (
+    format_bytes,
+    format_duration,
+    format_local_datetime,
+    format_local_short,
+)
+from gestor_backups.slices.cluster.api import ClusterClientView, ClusterRunView
+from gestor_backups.slices.history.api import (
+    NotificationStatus,
+    RunRecord,
+    RunStatus,
+    RunType,
+    StartReason,
+)
+
+WEEKDAY_LABELS: tuple[str, ...] = (
+    "Lunes",
+    "Martes",
+    "Miércoles",
+    "Jueves",
+    "Viernes",
+    "Sábado",
+    "Domingo",
+)
+
+REASON_LABELS: dict[StartReason, str] = {
+    StartReason.PROGRAMADA: "Programada",
+    StartReason.RECUPERADA_POR_OMISION: "Recuperada por omisión",
+    StartReason.MANUAL: "Manual",
+}
+
+TYPE_LABELS: dict[RunType, str] = {
+    RunType.COMPLETO: "Completo",
+    RunType.DIFERENCIAL: "Diferencial",
+}
+
+STATUS_LABELS: dict[RunStatus, str] = {
+    RunStatus.EN_CURSO: "En curso",
+    RunStatus.EXITO: "Éxito",
+    RunStatus.FALLO: "Fallo",
+}
+
+NOTIFICATION_LABELS: dict[NotificationStatus, str] = {
+    NotificationStatus.ENVIADO: "enviado",
+    NotificationStatus.FALLIDO: "fallido",
+    NotificationStatus.OMITIDO: "omitido",
+}
+
+
+def run_duration_seconds(run: RunRecord) -> float:
+    if run.finished_at is None:
+        return 0.0
+    return max(0.0, (run.finished_at - run.started_at).total_seconds())
+
+
+def format_history_row(run: RunRecord) -> tuple[str, ...]:
+    return (
+        format_local_short(run.started_at),
+        TYPE_LABELS.get(run.run_type, run.run_type.value),
+        STATUS_LABELS.get(run.status, run.status.value),
+        REASON_LABELS.get(run.start_reason, run.start_reason.value),
+        format_duration(run_duration_seconds(run)),
+        f"{run.files_copied} copiados / {run.files_unchanged} sin cambios",
+        format_bytes(run.bytes_copied),
+    )
+
+
+def format_history_summary(runs: Sequence[RunRecord]) -> str:
+    successes = sum(1 for run in runs if run.status is RunStatus.EXITO)
+    failures = sum(1 for run in runs if run.status is RunStatus.FALLO)
+    running = sum(1 for run in runs if run.status is RunStatus.EN_CURSO)
+    return (
+        f"{len(runs)} ejecuciones: {successes} éxitos, {failures} fallos, {running} en curso."
+    )
+
+
+def format_notification(run: RunRecord) -> str:
+    if run.notification_status is None:
+        return "No aplica"
+    label = NOTIFICATION_LABELS.get(run.notification_status, run.notification_status.value)
+    if run.notification_error:
+        return f"{label.capitalize()}: {run.notification_error}"
+    return label.capitalize()
+
+
+def format_run_detail(run: RunRecord) -> str:
+    lines = [
+        f"Trabajo: {run.job_id}",
+        f"Ejecución: {run.run_id}",
+        f"Tipo: {TYPE_LABELS.get(run.run_type, run.run_type.value)}",
+        f"Estado: {STATUS_LABELS.get(run.status, run.status.value)}",
+        f"Inicio: {format_local_datetime(run.started_at)}",
+        "Fin: " + (format_local_datetime(run.finished_at) if run.finished_at else "En curso"),
+        f"Duración: {format_duration(run_duration_seconds(run))}",
+        f"Razón de inicio: {REASON_LABELS.get(run.start_reason, run.start_reason.value)}",
+        f"Detalle del motivo: {run.reason_detail}",
+    ]
+    if run.scheduled_for is not None:
+        lines.append(f"Hora programada original: {format_local_datetime(run.scheduled_for)}")
+    lines.extend(
+        [
+            f"Destino: {run.destination_root}",
+            "Carpetas de origen:",
+        ]
+    )
+    if run.source_paths:
+        lines.extend(f"  - {path}" for path in run.source_paths)
+    else:
+        lines.append("  - (sin orígenes registrados)")
+    lines.extend(
+        [
+            f"Archivos copiados: {run.files_copied}",
+            f"Archivos sin cambios: {run.files_unchanged}",
+            f"Bytes copiados: {run.bytes_copied} ({format_bytes(run.bytes_copied)})",
+            f"Carpeta de la ejecución: {run.run_dir or 'No disponible'}",
+            f"Manifiesto: {run.manifest_path or 'No disponible'}",
+        ]
+    )
+    if run.error_type or run.error_message:
+        lines.append(f"Error: {run.error_type or 'Error'}: {run.error_message or ''}".rstrip())
+    if run.recovered:
+        lines.append("Detectada como ejecución interrumpida en el siguiente arranque.")
+    lines.append(f"Aviso por correo: {format_notification(run)}")
+    return "\n".join(lines)
+
+
+# ----------------------------------------------------------------------
+# Clúster (main)
+# ----------------------------------------------------------------------
+def format_client_status(view: ClusterClientView) -> str:
+    if view.is_self:
+        return "En línea (main)" + (" · respaldo en curso" if view.running else "")
+    if not view.online:
+        return "Sin conexión"
+    return "Respaldo en curso" if view.running else "En línea"
+
+
+def format_client_row(
+    view: ClusterClientView,
+    last_run: RunRecord | None,
+) -> tuple[str, ...]:
+    computer = view.computer_name + (" (main)" if view.is_self else "")
+    if view.online and view.last_seen_at is not None and not view.running:
+        connection = "Ahora" if view.is_self else format_local_short(view.last_seen_at)
+    elif view.running:
+        connection = "Ahora"
+    elif view.last_seen_at is not None:
+        connection = format_local_short(view.last_seen_at)
+    else:
+        connection = "—"
+    if last_run is None:
+        last_backup = "Sin respaldos"
+    else:
+        last_backup = (
+            f"{format_local_short(last_run.started_at)} · "
+            f"{STATUS_LABELS.get(last_run.status, last_run.status.value)}"
+        )
+    return (
+        computer,
+        view.username,
+        format_client_status(view),
+        connection,
+        last_backup,
+    )
+
+
+def format_cluster_history_row(view: ClusterRunView) -> tuple[str, ...]:
+    team = f"{view.computer_name} ({view.username})" + (" [main]" if view.is_self else "")
+    return (team, *format_history_row(view.run))
+
+
+def format_cluster_run_detail(view: ClusterRunView) -> str:
+    header = [
+        f"Equipo: {view.computer_name}" + (" (main / este equipo)" if view.is_self else ""),
+        f"Usuario de la computadora: {view.username}",
+        f"ID del nodo: {view.node_id}",
+        "",
+    ]
+    return "\n".join(header) + format_run_detail(view.run)
