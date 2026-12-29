@@ -9,15 +9,15 @@ from pathlib import Path
 
 from tests.slices.cluster.test_protocol import sample_run
 from tests.support import FakeClock, UTC_ZONE
-from gestor_backups.slices.cluster.api import (
+from custodio_lan.slices.cluster.api import (
     ClusterConfig,
     ClusterRole,
     ClusterStore,
     history_revision,
     run_to_dict,
 )
-from gestor_backups.slices.cluster.state import ClusterMainState, ClusterPayloadError
-from gestor_backups.slices.history.api import NotificationStatus, RunStatus
+from custodio_lan.slices.cluster.state import ClusterMainState, ClusterPayloadError
+from custodio_lan.slices.history.api import NotificationStatus, RunStatus
 
 
 class ClusterMainStateTests(unittest.TestCase):

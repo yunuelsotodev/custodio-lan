@@ -1,40 +1,39 @@
 # custodio-lan
 
-Windows tray application for weekly NAS backups. The first run is a full initial backup; every later run is a differential backup against that initial full. It never deletes or overwrites anything, keeps an append-only history, and sends an email when a backup fails.
+Windows tray application for weekly NAS backups. The first run is a full initial backup; later runs are differential backups against that initial full. It never deletes or overwrites anything, keeps an append-only history, and emails you when a backup fails.
 
 It can run alone as a **Main** node or as a **LAN cluster**: the Main also backs up its own files and shows every User computer, its connection state, and a consolidated history of all machines, including itself.
 
 ## Installation
 
-Requirements: Windows 10/11 and Python 3.11+.
+Requirements: Windows 10/11, Python 3.11+ and an Internet connection for the first install.
 
-This PC already has `.venv` with the approved dependencies (`pystray`, `Pillow`, `six`), so nothing needs to be installed. To set it up on another PC:
+1. Clone the repository:
 
-```powershell
-cd C:\Users\SisVeo\Music\Personal_projects\gestor-backups
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install pystray==0.19.5 Pillow==13.0.0 six==1.17.0
-```
+   ```powershell
+   git clone https://github.com/yunuelsotodev/custodio-lan.git
+   cd custodio-lan
+   ```
+
+2. Run the installer **as administrator**. It is located in the project root at `custodio-lan\custodio-lan.cmd`:
+   - In File Explorer, open the project root, right-click **`custodio-lan.cmd`** and choose **Run as administrator**.
+   - Or from an elevated PowerShell/CMD: `.\custodio-lan.cmd`
+
+   The installer creates `.venv`, installs the dependencies (`pystray`, `Pillow`, `six`), adds the Windows Firewall rule `custodio-lan` for private networks, and starts the app.
 
 ## Where it runs
 
-Double-click `GestorBackups.pyw`, or run:
-
-```powershell
-cd C:\Users\SisVeo\Music\Personal_projects\gestor-backups
-.\.venv\Scripts\pythonw.exe .\GestorBackups.pyw
-```
-
 - It runs in the background in the Windows system tray, with no console window and a single instance.
-- The optional "Iniciar automáticamente con Windows" checkbox starts it when you sign in (checked by default).
-- Config, history, cluster data and logs are stored in `%LOCALAPPDATA%\GestorBackups\`.
+- To start it later, double-click **`custodio-lan.pyw`** in the project root (or run `.venv\Scripts\pythonw.exe custodio-lan.pyw`).
+- The *Iniciar automáticamente con Windows* checkbox starts it when you sign in (checked by default).
+- Config, history, cluster data and logs are stored in `%LOCALAPPDATA%\custodio-lan\`.
 - A Main node listens on TCP port `8765` (configurable) and UDP port `8766` for LAN auto-discovery.
 
 ## How to use it
 
 1. **Open the configuration window.** It opens automatically on first launch (on the *Conexión* tab). Later, click the tray icon → *Abrir configuración*.
 2. **Connection tab (*Conexión*):**
-   - **Main:** select *Main*, keep the port (`8765`), click *Generar clave* and copy the connection key. Allow Python/`pythonw` through Windows Firewall on private networks. Share the key and one of the shown local IPs with your Users.
+   - **Main:** select *Main*, keep the port (`8765`), click *Generar clave* and copy the connection key. Share the key and one of the shown local IPs with your Users.
    - **User:** select *Usuario*, enter the same key, and optionally the Main IP/host and port. Leave the address empty to find the Main automatically on the LAN.
 3. **Backup tab (*Respaldo*):**
    - Add the local folders to back up.

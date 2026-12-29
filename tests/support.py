@@ -6,16 +6,16 @@ import base64
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
-from gestor_backups.shared.clock import LocalZone
-from gestor_backups.slices.backups.file_ops import ExclusiveFileCopier
-from gestor_backups.slices.backups.models import CopyOutcome
-from gestor_backups.slices.backups.errors import BackupCopyError
-from gestor_backups.slices.notifications.api import (
+from custodio_lan.shared.clock import LocalZone
+from custodio_lan.slices.backups.file_ops import ExclusiveFileCopier
+from custodio_lan.slices.backups.models import CopyOutcome
+from custodio_lan.slices.backups.errors import BackupCopyError
+from custodio_lan.slices.notifications.api import (
     EmailSendError,
     FailureReport,
     SmtpConfig,
 )
-from gestor_backups.slices.settings.api import SettingsError
+from custodio_lan.slices.settings.api import SettingsError
 
 
 class FixedOffsetZone:

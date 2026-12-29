@@ -5,15 +5,15 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from gestor_backups.slices.history.api import (
+from custodio_lan.slices.history.api import (
     NotificationStatus,
     RunRecord,
     RunStatus,
     RunType,
     StartReason,
 )
-from gestor_backups.slices.cluster.api import ClusterClientView, ClusterRunView
-from gestor_backups.slices.tray.presentation import (
+from custodio_lan.slices.cluster.api import ClusterClientView, ClusterRunView
+from custodio_lan.slices.tray.presentation import (
     format_client_row,
     format_client_status,
     format_cluster_history_row,

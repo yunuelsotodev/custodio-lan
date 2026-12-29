@@ -10,21 +10,21 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tests.support import FakeClock, RecordingNotifier, UTC_ZONE
-from gestor_backups.slices.backups.api import (
+from custodio_lan.slices.backups.api import (
     BackupCoordinator,
     BackupJobSpec,
     BackupRunner,
     ExclusiveFileCopier,
     SourceSpec,
 )
-from gestor_backups.slices.history.api import (
+from custodio_lan.slices.history.api import (
     HistoryService,
     JsonlHistoryStore,
     RunStatus,
     RunType,
     StartReason,
 )
-from gestor_backups.slices.scheduling.api import (
+from custodio_lan.slices.scheduling.api import (
     MISSED_APP_NOT_RUNNING_REASON,
     SchedulerJob,
     SchedulerService,

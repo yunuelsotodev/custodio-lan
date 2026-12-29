@@ -1,4 +1,4 @@
-# Reglas del proyecto — Gestor de Backups
+# Reglas del proyecto — custodio-lan
 
 Estas reglas son obligatorias para todo el código, documentación y decisiones del proyecto. Si una petición o un atajo entra en conflicto con ellas, detenerse y preguntar antes de continuar.
 
@@ -82,11 +82,11 @@ Debe existir una prueba automatizada de arquitectura que inspeccione estáticame
 El código se organiza por **funcionalidades (slices)**, no por capas técnicas globales.
 
 ```text
-gestor-backups/
+custodio-lan/
   AGENTS.md
   docs/
   pyproject.toml
-  src/gestor_backups/
+  src/custodio_lan/
     bootstrap/            # composition root: arranque y cableado de dependencias
     slices/
       backups/            # completos, diferenciales, copia y verificación

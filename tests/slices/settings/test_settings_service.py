@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tests.support import FakeClock, FakeSecretProtector
-from gestor_backups.slices.settings.api import (
+from custodio_lan.slices.settings.api import (
     AppSettings,
     ClusterSettings,
     NasSettings,
@@ -25,7 +25,7 @@ from gestor_backups.slices.settings.api import (
     SourceFolder,
     VersionedConfigRepository,
 )
-from gestor_backups.slices.settings.adapters.dpapi import DpapiSecretProtector
+from custodio_lan.slices.settings.adapters.dpapi import DpapiSecretProtector
 
 
 class SettingsServiceTests(unittest.TestCase):
@@ -220,7 +220,7 @@ class SettingsServiceTests(unittest.TestCase):
             self.service.save(candidate, new_smtp_password="x")
 
     def test_nas_credentials_are_optional_protected_and_preserved(self) -> None:
-        unc_destination = r"\\NAS\Respaldos\GestorBackups"
+        unc_destination = r"\\NAS\Respaldos\custodio-lan"
         candidate = replace(
             self._candidate(),
             destination_root=unc_destination,

@@ -9,8 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tests.support import FakeClock, FakeSecretProtector
-from gestor_backups.bootstrap.app import _first_run
-from gestor_backups.slices.settings.api import (
+from custodio_lan.bootstrap.app import _first_run
+from custodio_lan.slices.settings.api import (
     AppSettings,
     ClusterSettings,
     NodeRole,

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tests.support import FakeClock
-from gestor_backups.slices.history.api import (
+from custodio_lan.slices.history.api import (
     HistoryService,
     JsonlHistoryStore,
     NotificationStatus,

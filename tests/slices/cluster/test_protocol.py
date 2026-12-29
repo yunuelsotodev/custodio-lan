@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from gestor_backups.slices.cluster.api import (
+from custodio_lan.slices.cluster.api import (
     generate_cluster_key,
     history_revision,
     key_fingerprint,
@@ -13,7 +13,7 @@ from gestor_backups.slices.cluster.api import (
     run_from_dict,
     run_to_dict,
 )
-from gestor_backups.slices.history.api import (
+from custodio_lan.slices.history.api import (
     NotificationStatus,
     RunRecord,
     RunStatus,

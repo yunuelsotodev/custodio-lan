@@ -6,7 +6,7 @@ import ast
 import unittest
 from pathlib import Path
 
-SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "gestor_backups"
+SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "custodio_lan"
 SLICES_ROOT = SRC_ROOT / "slices"
 
 
@@ -22,7 +22,7 @@ def slice_import_violations() -> list[str]:
             if isinstance(node, ast.ImportFrom):
                 module = node.module or ""
                 parts = module.split(".")
-                if len(parts) >= 3 and parts[0] == "gestor_backups" and parts[1] == "slices":
+                if len(parts) >= 3 and parts[0] == "custodio_lan" and parts[1] == "slices":
                     target_slice = parts[2]
                     remainder = parts[3:]
                     if target_slice != current_slice and remainder != ["api"]:
@@ -30,12 +30,12 @@ def slice_import_violations() -> list[str]:
                             f"{relative}:{node.lineno}: importa {module} "
                             f"(slice {current_slice} -> {target_slice})"
                         )
-                if len(parts) >= 2 and parts[0] == "gestor_backups" and parts[1] == "bootstrap":
+                if len(parts) >= 2 and parts[0] == "custodio_lan" and parts[1] == "bootstrap":
                     violations.append(f"{relative}:{node.lineno}: un slice no debe importar bootstrap")
             elif isinstance(node, ast.Import):
                 for alias in node.names:
                     parts = alias.name.split(".")
-                    if len(parts) >= 3 and parts[0] == "gestor_backups" and parts[1] == "slices":
+                    if len(parts) >= 3 and parts[0] == "custodio_lan" and parts[1] == "slices":
                         if parts[2] != current_slice:
                             violations.append(
                                 f"{relative}:{node.lineno}: importa {alias.name} "

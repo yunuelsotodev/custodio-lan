@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gestor_backups.slices.backups.api import (
+from custodio_lan.slices.backups.api import (
     BackupScanError,
     DestinationExistsError,
     ExclusiveFileCopier,

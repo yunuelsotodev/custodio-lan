@@ -11,7 +11,7 @@ import ast
 import unittest
 from pathlib import Path
 
-SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "gestor_backups"
+SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "custodio_lan"
 
 FORBIDDEN_QUALIFIED_CALLS = {
     "os.remove",

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gestor_backups.shared.file_ops import (
+from custodio_lan.shared.file_ops import (
     append_json_line,
     append_line,
     create_unique_directory,

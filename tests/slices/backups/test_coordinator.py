@@ -15,7 +15,7 @@ from tests.support import (
     RecordingNotifier,
     UTC_ZONE,
 )
-from gestor_backups.slices.backups.api import (
+from custodio_lan.slices.backups.api import (
     BackupCoordinator,
     BackupCopyError,
     BackupJobSpec,
@@ -25,7 +25,7 @@ from gestor_backups.slices.backups.api import (
     ManualRunStatus,
     SourceSpec,
 )
-from gestor_backups.slices.history.api import (
+from custodio_lan.slices.history.api import (
     HistoryService,
     JsonlHistoryStore,
     NotificationStatus,
@@ -34,8 +34,8 @@ from gestor_backups.slices.history.api import (
     RunType,
     StartReason,
 )
-from gestor_backups.slices.notifications.api import EmailSendError, SmtpConfig
-from gestor_backups.slices.scheduling.api import ScheduledTrigger
+from custodio_lan.slices.notifications.api import EmailSendError, SmtpConfig
+from custodio_lan.slices.scheduling.api import ScheduledTrigger
 
 BASE_MTIME = 1_700_000_000_000_000_000
 

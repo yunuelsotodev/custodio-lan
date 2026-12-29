@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from gestor_backups.shared.paths import (
+from custodio_lan.shared.paths import (
     is_unc_path,
     normalize_unc_path,
     split_destination_path,

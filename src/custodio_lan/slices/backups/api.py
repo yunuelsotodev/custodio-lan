@@ -1,0 +1,85 @@
+"""Superficie pública del slice de respaldos."""
+
+from custodio_lan.slices.backups.coordinator import (
+    BackupCoordinator,
+    FailureNotifier,
+    ManualRunStatus,
+)
+from custodio_lan.slices.backups.errors import (
+    BackupCopyError,
+    BackupError,
+    BackupIntegrityError,
+    BackupScanError,
+    DestinationExistsError,
+    ManifestError,
+    NetworkAccessError,
+    SourceChangedError,
+)
+from custodio_lan.slices.backups.file_ops import ExclusiveFileCopier, scan_source
+from custodio_lan.slices.backups.manifest import load_manifest, write_manifest
+from custodio_lan.slices.backups.models import (
+    DATA_DIRNAME,
+    FAILED_MARKER_FILENAME,
+    MANIFEST_FILENAME,
+    MANIFEST_SCHEMA_VERSION,
+    MANIFEST_STATUS_COMPLETED,
+    STAGING_DIRNAME,
+    BackupJobSpec,
+    BackupRequest,
+    CopyOutcome,
+    FileCopier,
+    ManifestEntry,
+    ManifestSource,
+    ManifestSummary,
+    NasCredentials,
+    NetworkAuthenticator,
+    RunManifest,
+    RunResult,
+    ScannedFile,
+    ScanResult,
+    SourceSpec,
+)
+from custodio_lan.slices.backups.network import WindowsSmbAuthenticator
+from custodio_lan.slices.backups.planner import plan_files
+from custodio_lan.slices.backups.runner import BackupRunner
+
+__all__ = [
+    "DATA_DIRNAME",
+    "FAILED_MARKER_FILENAME",
+    "MANIFEST_FILENAME",
+    "MANIFEST_SCHEMA_VERSION",
+    "MANIFEST_STATUS_COMPLETED",
+    "STAGING_DIRNAME",
+    "BackupCoordinator",
+    "BackupCopyError",
+    "BackupError",
+    "BackupIntegrityError",
+    "BackupJobSpec",
+    "BackupRequest",
+    "BackupRunner",
+    "BackupScanError",
+    "CopyOutcome",
+    "DestinationExistsError",
+    "ExclusiveFileCopier",
+    "FailureNotifier",
+    "FileCopier",
+    "ManifestEntry",
+    "ManifestError",
+    "ManifestSource",
+    "ManifestSummary",
+    "ManualRunStatus",
+    "NasCredentials",
+    "NetworkAccessError",
+    "NetworkAuthenticator",
+    "RunManifest",
+    "RunResult",
+    "ScanResult",
+    "ScannedFile",
+    "SourceChangedError",
+    "SourceSpec",
+    "WindowsSmbAuthenticator",
+    "load_manifest",
+    "plan_files",
+    "scan_source",
+    "write_manifest",
+]

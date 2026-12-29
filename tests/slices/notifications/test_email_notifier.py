@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from unittest.mock import MagicMock, patch
 
-from gestor_backups.slices.notifications.api import (
+from custodio_lan.slices.notifications.api import (
     EmailSendError,
     FailureReport,
     SmtpConfig,
@@ -108,7 +108,7 @@ class SmtplibTransportTests(unittest.TestCase):
 
     def test_starttls_login_and_send(self) -> None:
         fake_client = MagicMock()
-        with patch("gestor_backups.slices.notifications.email_notifier.smtplib.SMTP", return_value=fake_client) as smtp_cls:
+        with patch("custodio_lan.slices.notifications.email_notifier.smtplib.SMTP", return_value=fake_client) as smtp_cls:
             SmtplibTransport().send(_config(security="starttls"), self._message())
         smtp_cls.assert_called_once_with("smtp.ejemplo.com", 587, timeout=10)
         self.assertEqual(fake_client.ehlo.call_count, 2)
@@ -122,7 +122,7 @@ class SmtplibTransportTests(unittest.TestCase):
 
     def test_ssl_without_username_does_not_login(self) -> None:
         fake_client = MagicMock()
-        with patch("gestor_backups.slices.notifications.email_notifier.smtplib.SMTP_SSL", return_value=fake_client) as smtp_cls:
+        with patch("custodio_lan.slices.notifications.email_notifier.smtplib.SMTP_SSL", return_value=fake_client) as smtp_cls:
             SmtplibTransport().send(_config(security="ssl", username="", password=None), self._message())
         smtp_cls.assert_called_once()
         kwargs = smtp_cls.call_args.kwargs
@@ -134,7 +134,7 @@ class SmtplibTransportTests(unittest.TestCase):
 
     def test_plain_security(self) -> None:
         fake_client = MagicMock()
-        with patch("gestor_backups.slices.notifications.email_notifier.smtplib.SMTP", return_value=fake_client) as smtp_cls:
+        with patch("custodio_lan.slices.notifications.email_notifier.smtplib.SMTP", return_value=fake_client) as smtp_cls:
             SmtplibTransport().send(_config(security="none"), self._message())
         smtp_cls.assert_called_once_with("smtp.ejemplo.com", 587, timeout=10)
         fake_client.starttls.assert_not_called()
@@ -143,7 +143,7 @@ class SmtplibTransportTests(unittest.TestCase):
     def test_smtp_error_is_wrapped_without_password(self) -> None:
         fake_client = MagicMock()
         fake_client.login.side_effect = smtplib.SMTPAuthenticationError(535, b"credenciales rechazadas")
-        with patch("gestor_backups.slices.notifications.email_notifier.smtplib.SMTP", return_value=fake_client):
+        with patch("custodio_lan.slices.notifications.email_notifier.smtplib.SMTP", return_value=fake_client):
             with self.assertRaises(EmailSendError) as ctx:
                 SmtplibTransport().send(_config(), self._message())
         self.assertIn("No se pudo enviar el correo", str(ctx.exception))
@@ -155,20 +155,20 @@ class SmtplibTransportTests(unittest.TestCase):
         fake_client.login.side_effect = smtplib.SMTPAuthenticationError(
             535, b"credencial SECRETO-SMTP-123 rechazada"
         )
-        with patch("gestor_backups.slices.notifications.email_notifier.smtplib.SMTP", return_value=fake_client):
+        with patch("custodio_lan.slices.notifications.email_notifier.smtplib.SMTP", return_value=fake_client):
             with self.assertRaises(EmailSendError) as ctx:
                 SmtplibTransport().send(_config(), self._message())
         self.assertNotIn("SECRETO-SMTP-123", str(ctx.exception))
         self.assertIn("***", str(ctx.exception))
 
     def test_connection_error_is_wrapped(self) -> None:
-        with patch("gestor_backups.slices.notifications.email_notifier.smtplib.SMTP", side_effect=OSError("red inaccesible")):
+        with patch("custodio_lan.slices.notifications.email_notifier.smtplib.SMTP", side_effect=OSError("red inaccesible")):
             with self.assertRaises(EmailSendError) as ctx:
                 SmtplibTransport().send(_config(), self._message())
         self.assertIn("red inaccesible", str(ctx.exception))
 
     def test_unknown_security_raises_before_connecting(self) -> None:
-        with patch("gestor_backups.slices.notifications.email_notifier.smtplib.SMTP") as smtp_cls:
+        with patch("custodio_lan.slices.notifications.email_notifier.smtplib.SMTP") as smtp_cls:
             with self.assertRaises(EmailSendError):
                 SmtplibTransport().send(_config(security="raro"), self._message())
         smtp_cls.assert_not_called()

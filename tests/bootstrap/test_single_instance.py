@@ -6,13 +6,13 @@ import sys
 import unittest
 from uuid import uuid4
 
-from gestor_backups.bootstrap.single_instance import SingleInstanceGuard
+from custodio_lan.bootstrap.single_instance import SingleInstanceGuard
 
 
 @unittest.skipUnless(sys.platform == "win32", "El mutex con nombre es específico de Windows")
 class SingleInstanceGuardTests(unittest.TestCase):
     def test_second_acquire_fails_until_released(self) -> None:
-        name = f"Local\\GestorBackupsTest-{uuid4().hex}"
+        name = f"Local\\custodio-lanTest-{uuid4().hex}"
         first = SingleInstanceGuard(name)
         second = SingleInstanceGuard(name)
         third = SingleInstanceGuard(name)

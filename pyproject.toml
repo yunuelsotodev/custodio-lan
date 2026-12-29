@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "gestor-backups"
+name = "custodio-lan"
 version = "1.0.0"
 description = "Gestor de respaldos diferenciales semanales para Windows con destino NAS"
 requires-python = ">=3.11"
@@ -14,10 +14,10 @@ dependencies = [
 ]
 
 [project.gui-scripts]
-gestor-backups = "gestor_backups.bootstrap.app:main"
+custodio-lan = "custodio_lan.bootstrap.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-gestor_backups = ["assets/*.png"]
+custodio_lan = ["assets/*.png"]

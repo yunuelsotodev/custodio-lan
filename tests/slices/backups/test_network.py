@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from gestor_backups.slices.backups.api import (
+from custodio_lan.slices.backups.api import (
     NasCredentials,
     NetworkAccessError,
     WindowsSmbAuthenticator,

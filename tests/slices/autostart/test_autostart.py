@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from pathlib import PureWindowsPath
 
-from gestor_backups.slices.autostart.api import (
+from custodio_lan.slices.autostart.api import (
     NoopAutostart,
     build_autostart_command,
 )
@@ -15,17 +15,17 @@ class AutostartTests(unittest.TestCase):
     def test_python_exe_is_switched_to_pythonw(self) -> None:
         command = build_autostart_command(
             PureWindowsPath(r"C:\Proyecto\.venv\Scripts\python.exe"),
-            PureWindowsPath(r"C:\Proyecto\GestorBackups.pyw"),
+            PureWindowsPath(r"C:\Proyecto\custodio-lan.pyw"),
         )
         self.assertEqual(
             command,
-            '"C:\\Proyecto\\.venv\\Scripts\\pythonw.exe" "C:\\Proyecto\\GestorBackups.pyw"',
+            '"C:\\Proyecto\\.venv\\Scripts\\pythonw.exe" "C:\\Proyecto\\custodio-lan.pyw"',
         )
 
     def test_pythonw_is_kept(self) -> None:
         command = build_autostart_command(
             PureWindowsPath(r"C:\Python\pythonw.exe"),
-            PureWindowsPath(r"C:\Proyecto\GestorBackups.pyw"),
+            PureWindowsPath(r"C:\Proyecto\custodio-lan.pyw"),
         )
         self.assertTrue(command.startswith('"C:\\Python\\pythonw.exe"'))
 

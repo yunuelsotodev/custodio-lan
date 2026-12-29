@@ -12,13 +12,13 @@ from pathlib import Path
 
 from tests.slices.cluster.test_protocol import sample_run
 from tests.support import FakeClock, UTC_ZONE
-from gestor_backups.slices.cluster.api import (
+from custodio_lan.slices.cluster.api import (
     ClusterConfig,
     ClusterRole,
     ClusterService,
     ClusterStore,
 )
-from gestor_backups.slices.history.api import RunStatus, RunType, StartReason
+from custodio_lan.slices.history.api import RunStatus, RunType, StartReason
 
 
 def _free_tcp_port() -> int:
@@ -157,7 +157,7 @@ class ClusterNetworkTests(unittest.TestCase):
             message="el main ve al user en línea",
         )
         _wait_until(
-            lambda: len(main.global_runs()) == 3,
+            lambda: len(main.global_runs()) == 3 and user.status().last_sync_at is not None,
             message="historial consolidado con 1 ejecución del main y 2 del user",
         )
 

@@ -9,14 +9,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tests.support import FakeClock, FailingCopier, UTC_ZONE
-from gestor_backups.slices.backups.api import (
+from custodio_lan.slices.backups.api import (
     BackupJobSpec,
     BackupRequest,
     BackupRunner,
     ExclusiveFileCopier,
     SourceSpec,
 )
-from gestor_backups.slices.history.api import HistoryService, JsonlHistoryStore, StartReason
+from custodio_lan.slices.history.api import HistoryService, JsonlHistoryStore, StartReason
 
 BASE_MTIME = 1_700_000_000_000_000_000
 

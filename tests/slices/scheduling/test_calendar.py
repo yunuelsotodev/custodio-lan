@@ -10,7 +10,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 from tests.support import DstTestZone, FakeClock, FixedOffsetZone
-from gestor_backups.slices.scheduling.api import (
+from custodio_lan.slices.scheduling.api import (
     MISSED_APP_NOT_RUNNING_REASON,
     MISSED_DELAYED_REASON,
     ON_TIME_TOLERANCE_SECONDS,

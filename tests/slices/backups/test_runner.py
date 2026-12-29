@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tests.support import FailingCopier, FakeClock, UTC_ZONE
-from gestor_backups.slices.backups.api import (
+from custodio_lan.slices.backups.api import (
     BackupJobSpec,
     BackupRequest,
     BackupRunner,
@@ -20,7 +20,7 @@ from gestor_backups.slices.backups.api import (
     SourceSpec,
     load_manifest,
 )
-from gestor_backups.slices.history.api import (
+from custodio_lan.slices.history.api import (
     HistoryService,
     JsonlHistoryStore,
     RunStatus,
