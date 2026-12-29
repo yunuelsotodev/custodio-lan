@@ -581,6 +581,11 @@ class SettingsWindow:
             style="Hint.TLabel",
         )
         self._history_summary_label.pack(side="left", padx=(12, 0))
+        ttk.Button(
+            self._history_toolbar,
+            text="Copiar detalle",
+            command=self._on_copy_detail,
+        ).pack(side="right")
 
         tree_frame = ttk.Frame(parent)
         tree_frame.pack(fill="both", expand=True, pady=(0, 8))
@@ -1112,6 +1117,7 @@ class SettingsWindow:
         self._history_summary_var.set(format_history_summary(runs))
         if selected and selected[0] in self._run_details:
             self._tree.selection_set(selected[0])
+            self._on_select_run()
         elif not runs:
             self._set_detail_text("")
 
@@ -1192,6 +1198,7 @@ class SettingsWindow:
         )
         if selected and selected[0] in self._run_details:
             self._tree.selection_set(selected[0])
+            self._on_select_run()
         elif not filtered_views:
             self._set_detail_text("")
 
@@ -1243,6 +1250,34 @@ class SettingsWindow:
         detail = self._run_details.get(selected[0])
         if detail is not None:
             self._set_detail_text(detail)
+
+    def _on_copy_detail(self) -> None:
+        selected = self._tree.selection()
+        detail = self._run_details.get(selected[0]) if selected else None
+        if detail is None:
+            self._set_status(
+                "Selecciona una ejecución del historial para copiar su detalle.",
+                error=True,
+            )
+            messagebox.showinfo(
+                "Copiar detalle",
+                "Selecciona primero una ejecución en la lista del historial.",
+                parent=self.root,
+            )
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(detail)
+            self.root.update()
+        except tk.TclError:
+            logger.exception("No se pudo copiar el detalle al portapapeles")
+            messagebox.showerror(
+                "Copiar detalle",
+                "No se pudo copiar el detalle al portapapeles.",
+                parent=self.root,
+            )
+            return
+        self._set_status("Detalle de la ejecución copiado al portapapeles.")
 
     def _set_detail_text(self, text: str) -> None:
         self._detail_text.configure(state="normal")

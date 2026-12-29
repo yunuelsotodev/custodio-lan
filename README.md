@@ -51,7 +51,7 @@ Requirements: Windows 10/11 (64-bit) or macOS 12+ (Intel or Apple Silicon), an I
    - Click **Guardar configuración**.
 4. **Test it:** click **Respaldar ahora**. Check the *Historial* tab; the run should appear as **Completo / Éxito**. On the NAS you will find `<base>/<folder>/YYYYMMDD_HHMMSS_completo/manifest.json` and `data/`.
 5. **Let it run:** keep the app running. Backups run weekly; if the computer was off or asleep at the scheduled time, the backup runs on the next start and the history records the reason. Failed runs send an email and stay recorded. If the initial full backup (its manifest) is missing from the NAS, the next run automatically creates a new **full recovery backup** and uses it as the new baseline.
-6. **Cluster view (Main):** open *Historial* to see the *Equipos del clúster* panel (computer, user, connection state, last backup) and filter the consolidated history by computer or *Todos los equipos*.
+6. **History and cluster view:** open *Historial*; on a Main node it also shows the *Equipos del clúster* panel (computer, user, connection state, last backup) and lets you filter the consolidated history by computer or *Todos los equipos*. Select any run and click **Copiar detalle** to copy its full details to the clipboard.
 7. **Exit:** click the tray/menu-bar icon and choose *Salir*. If a backup is running, wait until it finishes.
 
 The tray/menu-bar menu also offers *Ver historial*, *Ejecutar respaldo ahora* and *Desinstalar custodio-lan*.
