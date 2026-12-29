@@ -6,7 +6,7 @@ It can run alone as a **Main** node or as a **LAN cluster**: the Main also backs
 
 ## Installation
 
-Requirements: Windows 10/11, Python 3.11+ and an Internet connection for the first install.
+Requirements: Windows 10/11 (64-bit) and an Internet connection for the first install. Python does **not** need to be installed beforehand.
 
 1. Clone the repository:
 
@@ -19,7 +19,7 @@ Requirements: Windows 10/11, Python 3.11+ and an Internet connection for the fir
    - In File Explorer, open the project root, right-click **`custodio-lan.cmd`** and choose **Run as administrator**.
    - Or from an elevated PowerShell/CMD: `.\custodio-lan.cmd`
 
-   The installer creates `.venv`, installs the dependencies (`pystray`, `Pillow`, `six`), adds the Windows Firewall rule `custodio-lan` for private networks, and starts the app.
+   The installer needs no previous Python installation: if no usable Python 3.11+ with Tkinter is found, it downloads the official Python 3.14.11 installer from python.org (SHA-256 verified), installs a private runtime in `.python-runtime` inside the project, creates `.venv`, installs the dependencies (`pystray`, `Pillow`, `six`), adds the Windows Firewall rule `custodio-lan` for private networks, and starts the app.
 
 ## Where it runs
 

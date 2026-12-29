@@ -4,7 +4,7 @@ Estas reglas son obligatorias para todo el código, documentación y decisiones 
 
 ## 1. Resumen del producto
 
-- Aplicación de escritorio para **Windows 10/11**, escrita en **Python 3.11+**.
+- Aplicación de escritorio para **Windows 10/11**, escrita en **Python 3.11+**. El instalador de Windows no requiere Python preinstalado: si no encuentra Python 3.11+ con Tkinter, descarga el instalador oficial de Python (URL fija y SHA-256 verificado) y lo instala en `.python-runtime` dentro del proyecto; después crea `.venv`, instala las dependencias aprobadas y arranca la app.
 - Se ejecuta en segundo plano desde la bandeja del sistema, con bajo consumo de CPU, memoria y disco.
 - El usuario programa sus respaldos **semanalmente**.
 - Los respaldos se copian desde carpetas locales elegidas por el usuario hacia una **carpeta compartida de red (NAS vía SMB/UNC)**. El acceso usa la sesión de Windows por defecto; el usuario puede indicar opcionalmente usuario y contraseña del NAS (si no hay contraseña se deja en blanco), protegidos con DPAPI y usados solo para rutas UNC.
