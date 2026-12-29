@@ -58,7 +58,7 @@ from custodio_lan.slices.tray.presentation import (
     history_status_tone,
     matches_local_date,
 )
-from custodio_lan.slices.tray.status_icons import StatusIconSet
+from custodio_lan.slices.tray.status_icons import StatusLightOverlay
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,7 @@ _HISTORY_COLUMNS = (
     ("equipo", "Equipo", 150, "w", False),
     ("inicio", "Inicio", 115, "w", False),
     ("tipo", "Tipo", 80, "center", False),
-    ("resultado", "Resultado", 70, "center", False),
+    ("resultado", "Resultado", 92, "w", False),
     ("razon", "Razón de inicio", 140, "w", False),
     ("duracion", "Duración", 75, "center", False),
     ("archivos", "Archivos", 155, "w", True),
@@ -91,7 +91,7 @@ _CLIENT_COLUMNS = (
     ("apodo", "Apodo", 130, "w", False),
     ("equipo", "Equipo", 140, "w", True),
     ("usuario", "Usuario", 95, "w", False),
-    ("estado", "Estado de conexión", 150, "w", False),
+    ("estado", "Estado de conexión", 180, "w", False),
     ("conexion", "Última conexión", 115, "w", False),
     ("respaldo", "Último respaldo", 160, "w", False),
 )
@@ -172,7 +172,6 @@ class SettingsWindow:
         )
 
         self._configure_root()
-        self._status_icons = StatusIconSet(self.root)
         self._build_ui()
         self._load_form()
         self.refresh_history()
@@ -634,13 +633,9 @@ class SettingsWindow:
         self._clients_tree = ttk.Treeview(
             clients_tree_frame,
             columns=[column[0] for column in _CLIENT_COLUMNS],
-            show=("tree", "headings"),
+            show="headings",
             selectmode="browse",
             height=4,
-        )
-        self._clients_tree.heading("#0", text="")
-        self._clients_tree.column(
-            "#0", width=36, minwidth=36, stretch=False, anchor="center"
         )
         for key, heading, width, anchor, stretch in _CLIENT_COLUMNS:
             self._clients_tree.heading(key, text=heading)
@@ -654,6 +649,12 @@ class SettingsWindow:
         self._clients_tree.pack(side="left", fill="both", expand=True)
         clients_scroll.pack(side="right", fill="y")
         self._clients_tree.bind("<Double-Button-1>", self._on_edit_alias)
+        self._clients_lights = StatusLightOverlay(
+            self._clients_tree,
+            "estado",
+            scrollbar=clients_scroll,
+            on_double_click=self._on_edit_alias,
+        )
 
         self._history_toolbar = ttk.Frame(self._history_bottom)
         self._history_toolbar.pack(fill="x", pady=(0, 8))
@@ -713,12 +714,10 @@ class SettingsWindow:
         self._tree = ttk.Treeview(
             tree_frame,
             columns=[column[0] for column in _HISTORY_COLUMNS],
-            show=("tree", "headings"),
+            show="headings",
             selectmode="browse",
             height=11,
         )
-        self._tree.heading("#0", text="")
-        self._tree.column("#0", width=36, minwidth=36, stretch=False, anchor="center")
         for key, heading, width, anchor, stretch in _HISTORY_COLUMNS:
             self._tree.heading(key, text=heading)
             self._tree.column(
@@ -731,6 +730,9 @@ class SettingsWindow:
         self._tree.pack(side="left", fill="both", expand=True)
         tree_scroll.pack(side="right", fill="y")
         self._tree.bind("<<TreeviewSelect>>", self._on_select_run)
+        self._history_lights = StatusLightOverlay(
+            self._tree, "resultado", scrollbar=tree_scroll
+        )
 
         detail_frame = ttk.LabelFrame(
             self._history_bottom, text="Detalle de la ejecución seleccionada", padding=6
@@ -1296,6 +1298,11 @@ class SettingsWindow:
             self._history_split.add(self._history_bottom, minsize=170, stretch="always")
         self._clients_panel_visible = False
 
+    @staticmethod
+    def _status_cell_text(label: str) -> str:
+        # Deja espacio a la izquierda para el foco que dibuja StatusLightOverlay.
+        return f"       {label}"
+
     def _refresh_local_history(self) -> None:
         self._hide_clients_panel()
         self._filter_label.pack_forget()
@@ -1313,16 +1320,15 @@ class SettingsWindow:
         selected = self._tree.selection()
         self._run_details = {}
         self._tree.delete(*self._tree.get_children())
+        light_items: list[tuple[str, str]] = []
         for run in runs:
             iid = f"local|{run.run_id}"
-            self._tree.insert(
-                "",
-                "end",
-                iid=iid,
-                image=self._status_icons.get(history_status_tone(run.status)),
-                values=("", *format_history_row(run)),
-            )
+            values = list(format_history_row(run))
+            values[2] = self._status_cell_text(values[2])
+            self._tree.insert("", "end", iid=iid, values=values)
             self._run_details[iid] = format_run_detail(run)
+            light_items.append((iid, history_status_tone(run.status)))
+        self._history_lights.set_items(light_items)
         self._history_summary_var.set(format_history_summary(runs))
         if selected and selected[0] in self._run_details:
             self._tree.selection_set(selected[0])
@@ -1400,16 +1406,15 @@ class SettingsWindow:
         selected = self._tree.selection()
         self._run_details = {}
         self._tree.delete(*self._tree.get_children())
+        light_items: list[tuple[str, str]] = []
         for view in filtered_views:
             iid = f"{view.node_id}|{view.run.run_id}"
-            self._tree.insert(
-                "",
-                "end",
-                iid=iid,
-                image=self._status_icons.get(history_status_tone(view.run.status)),
-                values=format_cluster_history_row(view),
-            )
+            values = list(format_cluster_history_row(view))
+            values[3] = self._status_cell_text(values[3])
+            self._tree.insert("", "end", iid=iid, values=values)
             self._run_details[iid] = format_cluster_run_detail(view)
+            light_items.append((iid, history_status_tone(view.run.status)))
+        self._history_lights.set_items(light_items)
         self._history_summary_var.set(
             format_history_summary([view.run for view in filtered_views])
         )
@@ -1432,16 +1437,15 @@ class SettingsWindow:
         selected = self._clients_tree.selection()
         self._clients_tree.delete(*self._clients_tree.get_children())
         self._clients_by_iid = {}
+        light_items: list[tuple[str, str]] = []
         for client in clients:
             iid = f"client|{client.node_id}"
             self._clients_by_iid[iid] = client
-            self._clients_tree.insert(
-                "",
-                "end",
-                iid=iid,
-                image=self._status_icons.get(client_status_tone(client)),
-                values=format_client_row(client, last_run.get(client.node_id)),
-            )
+            values = list(format_client_row(client, last_run.get(client.node_id)))
+            values[3] = self._status_cell_text(values[3])
+            self._clients_tree.insert("", "end", iid=iid, values=values)
+            light_items.append((iid, client_status_tone(client)))
+        self._clients_lights.set_items(light_items)
         if selected:
             existing = [
                 iid for iid in selected if self._clients_tree.exists(iid)
