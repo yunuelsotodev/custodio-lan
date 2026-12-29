@@ -4,20 +4,28 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 APP_DIR_NAME = "custodio-lan"
 
 
+def data_dir_for(platform_name: str, home: Path, env: Mapping[str, str]) -> Path:
+    """Devuelve el directorio de datos local según la plataforma."""
+    if platform_name == "win32":
+        local_app_data = env.get("LOCALAPPDATA")
+        base = Path(local_app_data) if local_app_data else home / "AppData" / "Local"
+        return base / APP_DIR_NAME
+    if platform_name == "darwin":
+        return home / "Library" / "Application Support" / APP_DIR_NAME
+    xdg_data_home = env.get("XDG_DATA_HOME")
+    base = Path(xdg_data_home) if xdg_data_home else home / ".local" / "share"
+    return base / APP_DIR_NAME
+
+
 def default_data_dir() -> Path:
     """Devuelve el directorio de datos del usuario para la aplicación."""
-    if sys.platform == "win32":
-        local_app_data = os.environ.get("LOCALAPPDATA")
-        base = Path(local_app_data) if local_app_data else Path.home() / "AppData" / "Local"
-        return base / APP_DIR_NAME
-    xdg_data_home = os.environ.get("XDG_DATA_HOME")
-    base = Path(xdg_data_home) if xdg_data_home else Path.home() / ".local" / "share"
-    return base / "custodio-lan"
+    return data_dir_for(sys.platform, Path.home(), os.environ)
 
 
 def is_unc_path(path_text: str) -> bool:

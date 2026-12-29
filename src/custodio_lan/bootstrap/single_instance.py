@@ -6,6 +6,7 @@ import ctypes
 import logging
 import sys
 from ctypes import wintypes
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -13,17 +14,50 @@ _ERROR_ALREADY_EXISTS = 183
 
 
 class SingleInstanceGuard:
-    """Mutex de sesión de Windows; en otros sistemas es un no-op."""
+    """Mutex de sesión en Windows; bloqueo de archivo ``flock`` en macOS/POSIX.
 
-    def __init__(self, name: str = "Local\\custodio-lanInstanciaUnica") -> None:
+    En macOS/Linux se abre (o crea) un archivo de bloqueo append-only dentro
+    del directorio de datos y se mantiene bloqueado mientras viva la instancia.
+    El archivo nunca se borra.
+    """
+
+    def __init__(
+        self,
+        name: str = "Local\\custodio-lanInstanciaUnica",
+        lock_path: Path | None = None,
+    ) -> None:
         self._name = name
+        self._lock_path = lock_path
         self._handle: int | None = None
+        self._lock_handle: object | None = None
         self._acquired = False
+
+    def _acquire_posix(self) -> bool:
+        if self._lock_path is None:
+            self._acquired = True
+            return True
+        import fcntl
+
+        try:
+            self._lock_path.parent.mkdir(parents=True, exist_ok=True)
+            handle = self._lock_path.open("a", encoding="utf-8")
+        except OSError:
+            logger.exception("No se pudo abrir el archivo de instancia única")
+            self._acquired = False
+            return False
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            self._acquired = False
+            return False
+        self._lock_handle = handle
+        self._acquired = True
+        return True
 
     def acquire(self) -> bool:
         if sys.platform != "win32":
-            self._acquired = True
-            return True
+            return self._acquire_posix()
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
         kernel32.CreateMutexW.restype = wintypes.HANDLE
@@ -50,6 +84,20 @@ class SingleInstanceGuard:
                 kernel32.CloseHandle(wintypes.HANDLE(self._handle))
             except Exception:
                 logger.exception("No se pudo liberar el mutex de instancia única")
+        if sys.platform != "win32" and self._lock_handle is not None:
+            handle = self._lock_handle
+            self._lock_handle = None
+            try:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)  # type: ignore[union-attr]
+            except Exception:
+                logger.exception("No se pudo liberar el bloqueo de instancia única")
+            finally:
+                try:
+                    handle.close()  # type: ignore[union-attr]
+                except Exception:
+                    logger.exception("No se pudo cerrar el archivo de instancia única")
         self._handle = None
         self._acquired = False
 

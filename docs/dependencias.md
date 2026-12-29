@@ -1,23 +1,33 @@
 # Dependencias aprobadas
 
-Todas las dependencias se instalan únicamente dentro de `.venv` en la raíz del proyecto. La aplicación en ejecución nunca instala ni actualiza paquetes.
+Las dependencias de Python se instalan únicamente dentro de `.venv` en la raíz del proyecto (Windows y macOS). La aplicación en ejecución nunca instala ni actualiza paquetes; los instaladores (`custodio-lan.cmd` y `custodio-lan-installer.command`) preparan el entorno y, si falta Python, descargan el instalador oficial indicado abajo con SHA-256 verificado.
 
 | Fecha | Paquete | Versión | Ámbito | Motivo | Autorización |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-29 | `pystray` | 0.19.5 | Ejecución (Windows) | Icono y menú nativo de la bandeja del sistema | Aprobada explícitamente por el usuario |
-| 2026-12-29 | `Pillow` | 13.0.0 | Ejecución (Windows) | Carga del icono PNG de la bandeja | Aprobada explícitamente por el usuario |
-| 2026-12-29 | `six` | 1.17.0 | Ejecución (Windows) | Dependencia transitiva obligatoria de `pystray` | Aprobada explícitamente por el usuario |
+| 2026-12-29 | `pystray` | 0.19.5 | Ejecución (Windows y macOS) | Icono y menú nativo de la bandeja / barra de menús | Aprobada explícitamente por el usuario |
+| 2026-12-29 | `Pillow` | 13.0.0 | Ejecución (Windows y macOS) | Carga del icono PNG | Aprobada explícitamente por el usuario |
+| 2026-12-29 | `six` | 1.17.0 | Ejecución (Windows y macOS) | Dependencia transitiva obligatoria de `pystray` | Aprobada explícitamente por el usuario |
+| 2026-12-29 | `pyobjc-framework-Quartz` | 13.1 | Ejecución (solo macOS) | Backend de `pystray` en macOS (`AppKit`/Cocoa); instalado por `custodio-lan-installer.command` y declarado con marcador `sys_platform == 'darwin'` | Aprobada explícitamente por el usuario al pedir soporte macOS |
+| 2026-12-29 | `pyobjc-core` | 13.1 | Ejecución (solo macOS) | Transitiva de `pyobjc-framework-Quartz` / `pyobjc-framework-Cocoa` (resuelta por pip) | Incluida en la autorización de PyObjC para macOS |
+| 2026-12-29 | `pyobjc-framework-Cocoa` | 13.1 | Ejecución (solo macOS) | Transitiva de `pyobjc-framework-Quartz` (resuelta por pip) | Incluida en la autorización de PyObjC para macOS |
 
-## Biblioteca estándar
+## Runtimes descargados por los instaladores
 
-El resto de la aplicación usa solo la biblioteca estándar de Python 3.11+:
+No son paquetes de Python del proyecto, sino el intérprete oficial de Python que el instalador descarga solo si el equipo no tiene Python 3.11+ con Tkinter:
 
-- `tkinter` / `ttk`: ventana de configuración e historial (incluida con Python en Windows).
+- **Windows:** `https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe` — SHA-256 `6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae`; instalación silenciosa privada en `.python-runtime` dentro del proyecto.
+- **macOS:** `https://www.python.org/ftp/python/3.14.11/python-3.14.11-macos11.pkg` — SHA-256 `ce89b7aaf6567e80fb08ff2e99626c5779ebf40cba81bcae477060a4b7eefbf9`; instalación oficial con `sudo installer` (deja el framework Python.org instalado en el sistema).
+
+## Biblioteca estándar y herramientas del sistema
+
+- `tkinter` / `ttk`: ventana de configuración e historial (incluida con Python en Windows y con el instalador oficial de python.org en macOS).
 - `smtplib` / `email`: envío del correo de fallo.
-- `ctypes`: DPAPI para proteger la contraseña SMTP, instancia única y mensajes de error nativos.
-- `winreg`: inicio automático con Windows (solo valor propio de la aplicación).
-- `http.server`, `urllib.request`, `socket`, `hmac`, `secrets`: servidor HTTP y descubrimiento UDP del clúster main/user en la red local (sin dependencias externas).
-- `mpr.dll` vía `ctypes`: conexión SMB temporal opcional con credenciales del NAS (`WNetAddConnection2W`).
+- `ctypes`: DPAPI en Windows, instancia única y mensajes nativos.
+- `winreg`: inicio automático con Windows (solo valor propio `custodio-lan`).
+- **macOS:** `/usr/bin/security` (Llavero/Keychain para secretos), `LaunchAgent` propio `~/Library/LaunchAgents/com.custodiolan.app.plist` (inicio automático), `fcntl.flock` (instancia única) y `osascript` interno de `pystray` para notificaciones.
+- `http.server`, `urllib.request`, `socket`, `hmac`, `secrets`: servidor HTTP y descubrimiento UDP del clúster main/user.
+- `mpr.dll` vía `ctypes`: conexión SMB temporal opcional con credenciales del NAS (`WNetAddConnection2W`, solo Windows).
+- `subprocess` (solo en `slices/settings/adapters/keychain.py` y `slices/uninstall/api.py`, siempre con lista de argumentos y `shell=False`): Llavero de macOS y lanzamiento del desinstalador temporal.
 - `unittest`: pruebas.
 - `hashlib`, `os`, `pathlib`, `json`, `logging`, `threading`, `queue`: resto de la lógica. No se usa `shutil` en código de producción.
 

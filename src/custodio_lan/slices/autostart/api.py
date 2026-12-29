@@ -8,13 +8,26 @@ ni datos del usuario.
 from __future__ import annotations
 
 import sys
-from pathlib import PurePath
+from collections.abc import Sequence
+from pathlib import Path, PurePath
 from typing import Protocol
+from xml.sax.saxutils import escape
 
 from custodio_lan.shared.errors import AppError
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE_NAME = "custodio-lan"
+MACOS_LAUNCH_AGENT_LABEL = "com.custodiolan.app"
+
+
+def default_macos_launch_agent_path() -> Path:
+    """Ruta del LaunchAgent propio del usuario en macOS."""
+    return (
+        Path.home()
+        / "Library"
+        / "LaunchAgents"
+        / f"{MACOS_LAUNCH_AGENT_LABEL}.plist"
+    )
 
 
 class AutostartError(AppError):
@@ -87,8 +100,82 @@ class WindowsAutostart:
             ) from exc
 
 
+class MacAutostart:
+    """Inicio automático en macOS mediante un LaunchAgent propio del usuario.
+
+    Solo escribe o retira el archivo `com.custodiolan.app.plist` propio; nunca
+    toca otros LaunchAgents ni archivos del usuario.
+    """
+
+    def __init__(
+        self,
+        program_arguments: Sequence[str],
+        plist_path: Path | None = None,
+        label: str = MACOS_LAUNCH_AGENT_LABEL,
+    ) -> None:
+        arguments = tuple(str(argument) for argument in program_arguments)
+        if not arguments or any(not argument for argument in arguments):
+            raise ValueError("El LaunchAgent requiere argumentos de programa válidos")
+        self._arguments = arguments
+        self._plist = plist_path or default_macos_launch_agent_path()
+        self._label = label
+
+    @property
+    def plist_path(self) -> Path:
+        return self._plist
+
+    def is_enabled(self) -> bool:
+        return self._plist.is_file()
+
+    def _plist_content(self) -> str:
+        arguments = "".join(
+            f"<string>{escape(argument)}</string>" for argument in self._arguments
+        )
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+            '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+            '<plist version="1.0">\n'
+            "<dict>\n"
+            "    <key>Label</key>\n"
+            f"    <string>{escape(self._label)}</string>\n"
+            "    <key>ProgramArguments</key>\n"
+            f"    <array>{arguments}</array>\n"
+            "    <key>RunAtLoad</key>\n"
+            "    <true/>\n"
+            "</dict>\n"
+            "</plist>\n"
+        )
+
+    def set_enabled(self, enabled: bool, command: str = "") -> None:
+        if enabled:
+            content = self._plist_content()
+            try:
+                self._plist.parent.mkdir(parents=True, exist_ok=True)
+                if self._plist.is_file():
+                    try:
+                        if self._plist.read_text(encoding="utf-8") == content:
+                            return
+                    except OSError:
+                        pass
+                self._plist.write_text(content, encoding="utf-8")
+            except OSError as exc:
+                raise AutostartError(
+                    f"No se pudo activar el inicio automático en macOS: {exc}"
+                ) from exc
+            return
+        try:
+            self._plist.unlink()
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise AutostartError(
+                f"No se pudo desactivar el inicio automático en macOS: {exc}"
+            ) from exc
+
+
 class NoopAutostart:
-    """Implementación inactiva para sistemas que no son Windows."""
+    """Implementación inactiva para sistemas que no son Windows ni macOS."""
 
     def is_enabled(self) -> bool:
         return False

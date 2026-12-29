@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import filedialog, messagebox, ttk
@@ -265,22 +266,31 @@ class SettingsWindow:
             style="Hint.TLabel",
         ).pack(side="left")
         nas_row = ttk.Frame(dest_frame)
-        nas_row.pack(fill="x", pady=(4, 0))
-        ttk.Label(nas_row, text="Usuario del NAS (opcional):").pack(side="left")
-        ttk.Entry(nas_row, textvariable=self._nas_user_var, width=20).pack(
-            side="left", padx=(6, 14)
-        )
-        ttk.Label(nas_row, text="Contraseña del NAS (opcional):").pack(side="left")
-        ttk.Entry(
-            nas_row, textvariable=self._nas_password_var, show="*", width=20
-        ).pack(side="left", padx=(6, 0))
-        ttk.Label(
-            dest_frame,
-            text=(
+        if sys.platform != "darwin":
+            nas_row.pack(fill="x", pady=(4, 0))
+            ttk.Label(nas_row, text="Usuario del NAS (opcional):").pack(side="left")
+            ttk.Entry(nas_row, textvariable=self._nas_user_var, width=20).pack(
+                side="left", padx=(6, 14)
+            )
+            ttk.Label(nas_row, text="Contraseña del NAS (opcional):").pack(side="left")
+            ttk.Entry(
+                nas_row, textvariable=self._nas_password_var, show="*", width=20
+            ).pack(side="left", padx=(6, 0))
+        if sys.platform == "darwin":
+            destination_hint = (
+                "Ruta base: /Volumes/NAS/Respaldos. En macOS monta primero el recurso "
+                "compartido en Finder (smb://servidor/recurso); las credenciales del NAS "
+                "se gestionan en Finder y aquí se dejan en blanco."
+            )
+        else:
+            destination_hint = (
                 "Ruta base: \\\\NAS\\Respaldos. Usuario y contraseña del NAS son opcionales "
                 "(en blanco = acceso de Windows o invitado). Solo se usan con rutas UNC; "
                 "la contraseña del NAS se cifra con DPAPI (vacía = conservar la actual)."
-            ),
+            )
+        ttk.Label(
+            dest_frame,
+            text=destination_hint,
             style="Hint.TLabel",
             wraplength=820,
             justify="left",
@@ -289,7 +299,7 @@ class SettingsWindow:
         middle = ttk.Frame(parent)
         middle.pack(fill="x", pady=(0, 6))
         schedule_frame = ttk.LabelFrame(
-            middle, text="Programación semanal (hora local de Windows)", padding=8
+            middle, text="Programación semanal (hora local del sistema)", padding=8
         )
         schedule_frame.pack(side="left", fill="both", expand=True, padx=(0, 8))
         schedule_row = ttk.Frame(schedule_frame)
@@ -320,16 +330,21 @@ class SettingsWindow:
 
         autostart_frame = ttk.LabelFrame(middle, text="Segundo plano", padding=8)
         autostart_frame.pack(side="left", fill="both")
+        autostart_text = (
+            "Iniciar automáticamente al iniciar sesión"
+            if sys.platform == "darwin"
+            else "Iniciar automáticamente con Windows"
+        )
         ttk.Checkbutton(
             autostart_frame,
-            text="Iniciar automáticamente con Windows",
+            text=autostart_text,
             variable=self._autostart_var,
         ).pack(anchor="w")
         ttk.Label(
             autostart_frame,
             text=(
                 "La app queda en la bandeja del sistema. Desmarcar solo quita su "
-                "registro de inicio; nunca borra archivos."
+                "inicio automático; nunca borra archivos."
             ),
             style="Hint.TLabel",
             wraplength=270,
@@ -635,8 +650,12 @@ class SettingsWindow:
                 base_text, folder_text = derived_name, ""
         self._destination_base_var.set(base_text)
         self._destination_folder_var.set(folder_text)
-        self._nas_user_var.set(settings.nas.username)
-        self._nas_password_var.set("")
+        if sys.platform == "darwin":
+            self._nas_user_var.set("")
+            self._nas_password_var.set("")
+        else:
+            self._nas_user_var.set(settings.nas.username)
+            self._nas_password_var.set("")
 
         weekday = settings.schedule.weekday
         if weekday is None or not 0 <= weekday < len(WEEKDAY_LABELS):
@@ -802,8 +821,8 @@ class SettingsWindow:
             f"Puerto TCP del main: {port} · Descubrimiento automático UDP: {DEFAULT_DISCOVERY_PORT}\n"
             "En cada equipo user: elige «Usuario», escribe la misma clave y deja la "
             "dirección vacía (se buscará este equipo en la red) o escribe una de estas IP "
-            "y el puerto. Si no conectan, permite Python/pythonw en el Firewall de Windows "
-            "para redes privadas."
+            "y el puerto. Si no conectan, permite Python en el firewall del sistema "
+            "para la red local (Firewall de Windows o ajustes de Red de macOS)."
         )
 
     def refresh_connection_status(self) -> None:

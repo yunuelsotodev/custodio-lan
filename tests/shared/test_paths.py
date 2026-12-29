@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import unittest
 
+from pathlib import Path
+
 from custodio_lan.shared.paths import (
+    data_dir_for,
     is_unc_path,
     normalize_unc_path,
     split_destination_path,
@@ -50,6 +53,37 @@ class UncPathTests(unittest.TestCase):
         base, name = split_destination_path("/tmp/respaldos/PC-Sergio")
         self.assertEqual(name, "PC-Sergio")
         self.assertTrue(base.endswith("respaldos"))
+
+
+class DataDirTests(unittest.TestCase):
+    def test_windows_uses_localappdata(self) -> None:
+        home = Path("/Users/ana")
+        self.assertEqual(
+            data_dir_for("win32", home, {"LOCALAPPDATA": r"C:\Users\ana\AppData\Local"}),
+            Path(r"C:\Users\ana\AppData\Local") / "custodio-lan",
+        )
+        self.assertEqual(
+            data_dir_for("win32", home, {}),
+            home / "AppData" / "Local" / "custodio-lan",
+        )
+
+    def test_macos_uses_application_support(self) -> None:
+        home = Path("/Users/ana")
+        self.assertEqual(
+            data_dir_for("darwin", home, {}),
+            home / "Library" / "Application Support" / "custodio-lan",
+        )
+
+    def test_linux_fallback_uses_xdg_or_local_share(self) -> None:
+        home = Path("/home/ana")
+        self.assertEqual(
+            data_dir_for("linux", home, {"XDG_DATA_HOME": "/data"}),
+            Path("/data") / "custodio-lan",
+        )
+        self.assertEqual(
+            data_dir_for("linux", home, {}),
+            home / ".local" / "share" / "custodio-lan",
+        )
 
 
 if __name__ == "__main__":

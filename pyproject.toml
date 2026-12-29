@@ -5,12 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "custodio-lan"
 version = "1.0.0"
-description = "Gestor de respaldos diferenciales semanales para Windows con destino NAS"
+description = "Respaldos diferenciales semanales para Windows y macOS con destino NAS"
 requires-python = ">=3.11"
 dependencies = [
     "pystray==0.19.5",
     "Pillow==13.0.0",
     "six==1.17.0",
+    "pyobjc-framework-Quartz==13.1; sys_platform == 'darwin'",
 ]
 
 [project.gui-scripts]

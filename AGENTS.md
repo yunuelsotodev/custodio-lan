@@ -4,7 +4,7 @@ Estas reglas son obligatorias para todo el código, documentación y decisiones 
 
 ## 1. Resumen del producto
 
-- Aplicación de escritorio para **Windows 10/11**, escrita en **Python 3.11+**. El instalador de Windows no requiere Python preinstalado: si no encuentra Python 3.11+ con Tkinter, descarga el instalador oficial de Python (URL fija y SHA-256 verificado) y lo instala en `.python-runtime` dentro del proyecto; después crea `.venv`, instala las dependencias aprobadas y arranca la app.
+- Aplicación de escritorio para **Windows 10/11 y macOS 12+ (Intel y Apple Silicon)**, escrita en **Python 3.11+**. El instalador de Windows (`custodio-lan.cmd`) no requiere Python preinstalado: si no encuentra Python 3.11+ con Tkinter, descarga el instalador oficial de Python (URL fija y SHA-256 verificado) y lo instala en `.python-runtime` dentro del proyecto; después crea `.venv`, instala las dependencias aprobadas y arranca la app. El instalador de macOS (`custodio-lan-installer.command`) hace lo equivalente: usa Python 3.11+ con Tkinter si existe o instala el paquete oficial de python.org (SHA-256 verificado, con permiso de administrador), crea `.venv`, instala también `pyobjc-framework-Quartz==13.1` y arranca la app en la barra de menús.
 - Se ejecuta en segundo plano desde la bandeja del sistema, con bajo consumo de CPU, memoria y disco.
 - El usuario programa sus respaldos **semanalmente**.
 - Los respaldos se copian desde carpetas locales elegidas por el usuario hacia una **carpeta compartida de red (NAS vía SMB/UNC)**. El acceso usa la sesión de Windows por defecto; el usuario puede indicar opcionalmente usuario y contraseña del NAS (si no hay contraseña se deja en blanco), protegidos con DPAPI y usados solo para rutas UNC.
@@ -40,7 +40,9 @@ La prohibición es absoluta para el código de producción y para cualquier scri
 
 **Pruebas:** las pruebas unitarias pueden usar directorios temporales aislados y desechables bajo el directorio temporal del sistema, administrados por el propio test. Esas rutas nunca deben ser configurables ni apuntar a rutas reales del usuario o del NAS.
 
-**Desinstalador (autorizado explícitamente por el usuario):** la acción *Desinstalar custodio-lan* del menú de bandeja, tras confirmación del usuario, puede eliminar únicamente los componentes instalados de la aplicación: la carpeta del programa (código, lanzadores, documentación y `.venv`), los accesos directos estándar con nombre `custodio-lan.lnk`, el valor de autoarranque propio (`custodio-lan`) y la regla de firewall propia (`custodio-lan`). La eliminación vive exclusivamente en el script externo `custodio-lan-uninstall.cmd`; el código Python de `src/` sigue sin operaciones de borrado (el slice `uninstall` solo copia el script a TEMP y lo lanza). El desinstalador **nunca** elimina la configuración, el historial, los logs (`%LOCALAPPDATA%\custodio-lan`), los respaldos del NAS ni datos del usuario.
+**Desinstalador (autorizado explícitamente por el usuario):** la acción *Desinstalar custodio-lan* del menú de bandeja/barra de menús, tras confirmación del usuario, puede eliminar únicamente los componentes instalados de la aplicación: la carpeta del programa (código, lanzadores, documentación, `.venv` y `.python-runtime` si existe), los accesos directos estándar con nombre `custodio-lan.lnk`, el valor de autoarranque propio (`custodio-lan`), el LaunchAgent propio de macOS (`com.custodiolan.app.plist`) y la regla de firewall propia (`custodio-lan`). La eliminación vive exclusivamente en los scripts externos `custodio-lan-uninstall.cmd` (Windows) y `custodio-lan-uninstall.command` (macOS); el código Python de `src/` sigue sin operaciones de borrado (el slice `uninstall` solo copia el script a TEMP y lo lanza). Los desinstaladores **nunca** eliminan la configuración, el historial, los logs (`%LOCALAPPDATA%\custodio-lan` en Windows o `~/Library/Application Support/custodio-lan` en macOS), los respaldos del NAS ni datos del usuario.
+
+**Integración propia de macOS:** el adaptador de inicio automático (`slices/autostart/api.py::MacAutostart`) es el único código Python autorizado para escribir o retirar su propio LaunchAgent `~/Library/LaunchAgents/com.custodiolan.app.plist`; nunca toca otros LaunchAgents ni archivos del usuario. El archivo de bloqueo de instancia única (`instance.lock`) es append-only y nunca se borra.
 
 ### Verificación obligatoria
 
@@ -135,7 +137,10 @@ Reglas de dependencia:
 - `logging` con UTF-8 para diagnóstico; nada de `print` en `src/`; nunca registrar secretos.
 - Uso de `with` para recursos; E/S en streaming; timeout en todas las operaciones de red.
 - Seguridad: sin `eval`, `exec`, `pickle` sobre datos externos, ni `subprocess` con `shell=True`; validar rutas y entradas; no descargar ni ejecutar código en tiempo de ejecución.
-- En Windows: rutas UNC y rutas largas deben manejarse correctamente; la app no muestra consola (`pythonw` o subsistema GUI).
+- `subprocess` solo se permite en `slices/settings/adapters/keychain.py` (invoca `/usr/bin/security` con lista de argumentos) y `slices/uninstall/api.py` (lanza el desinstalador temporal de macOS con lista de argumentos y `start_new_session=True`), siempre con `shell=False`; la guardia estática lo verifica.
+- Secretos: DPAPI en Windows (`DpapiSecretProtector`) y Llavero de macOS (`MacKeychainSecretProtector`) en macOS; nunca texto plano.
+- macOS: `pystray` se ejecuta con `run_detached()` integrándose con el runloop de Cocoa de Tkinter en el hilo principal; el inicio automático usa un LaunchAgent propio.
+- En Windows: rutas UNC y rutas largas deben manejarse correctamente; la app no muestra consola (`pythonw` o subsistema GUI). En macOS el lanzador `.command` usa `nohup`/`disown` para dejar la app en segundo plano.
 
 ## 9. Dependencias: permiso obligatorio
 
@@ -151,7 +156,8 @@ Reglas de dependencia:
 - Cada slice tiene pruebas unitarias propias; NAS, SMTP, reloj, bandeja y sistema operativo se sustituyen por dobles en memoria.
 - Casos obligatorios: lógica diferencial contra el último completo, un fallo no avanza la línea base, completo de recuperación cuando falta o está corrupto el completo inicial y vuelta a diferenciales contra él, historial append-only, correo ante fallo, cálculo semanal con cambio de horario, colisión de nombres sin sobrescritura, fallo a mitad de copia sin tocar archivos existentes, sincronización de clúster con clave correcta/incorrecta y descubrimiento, y guardia estática de no-borrado.
 - Las pruebas nunca usan el NAS real, correo real ni rutas reales del usuario.
-- El desinstalador externo debe tener pruebas que verifiquen que solo puede borrar la carpeta del programa y la integración propia, y nunca `%LOCALAPPDATA%\custodio-lan` ni rutas del NAS.
+- El desinstalador externo debe tener pruebas que verifiquen que solo puede borrar la carpeta del programa y la integración propia, y nunca `%LOCALAPPDATA%\custodio-lan`, `~/Library/Application Support/custodio-lan` ni rutas del NAS.
+- Adaptadores macOS (`MacAutostart`, `MacKeychainSecretProtector`, lanzador de desinstalación macOS, `data_dir_for`) y scripts `.command` deben tener pruebas con dobles o sandbox POSIX; los scripts `.command` se validan con `bash -n` y el desinstalador se ejecuta en un sandbox que preserva los datos.
 - Mientras el usuario no autorice herramientas de calidad, se usa `unittest` y utilidades de la biblioteca estándar. No se instalan `pytest`, `ruff`, `mypy` ni similares por iniciativa propia.
 - Una tarea se considera terminada solo si las pruebas pasan, la guardia de no-borrado pasa y estas reglas se cumplen.
 
@@ -168,7 +174,8 @@ Reglas de dependencia:
 - **Ejecuciones perdidas**: se recuperan en cuanto sea posible y el historial registra la razón de inicio (`programada`, `recuperada_por_omision` o `manual`) con la fecha programada original y el motivo del retraso cuando aplique.
 - **NAS**: la contraseña del NAS es opcional (en blanco si no existe o no se necesita); el destino se compone de ruta base + nombre de carpeta de destino.
 - **Clúster**: roles main/user; conexión por IP/puerto manual y descubrimiento automático en la LAN (ambos); clave de conexión obligatoria; el main consolida el historial de todos incluido el propio y muestra equipo, usuario de Windows y estado de conexión.
-- **Desinstalación**: opción *Desinstalar custodio-lan* en el menú de bandeja con confirmación; desinstalación completa segura (elimina programa, `.venv`, autoarranque, regla de firewall y accesos directos estándar; conserva `%LOCALAPPDATA%\custodio-lan` y todos los respaldos del NAS). Requiere permisos de administrador para la regla de firewall.
+- **Desinstalación**: opción *Desinstalar custodio-lan* en el menú de bandeja/barra de menús con confirmación; desinstalación completa segura (elimina programa, `.venv`/`.python-runtime`, autoarranque, regla de firewall y accesos directos estándar en Windows; programa, `.venv` y LaunchAgent en macOS; conserva la configuración/historial/logs y todos los respaldos del NAS). En Windows requiere permisos de administrador para la regla de firewall.
+- **macOS**: soporte añadido con instalador propio `custodio-lan-installer.command` (Python oficial 3.14.11 con SHA-256 verificado si falta), lanzador `custodio-lan.command`, desinstalador `custodio-lan-uninstall.command`, secretos en el Llavero de macOS, inicio automático mediante LaunchAgent propio, NAS montado en Finder (`/Volumes/...`) y dependencia `pyobjc-framework-Quartz==13.1` (con transitivas de PyObjC) autorizada por el usuario.
 
 ## 13. Clúster LAN main/user
 

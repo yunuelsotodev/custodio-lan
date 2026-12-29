@@ -60,6 +60,24 @@ ALLOWED_OPEN_MODES = {"r", "rb", "rt", "x", "xb", "xt", "a"}
 ALLOWED_RENAME_FILE = Path("shared/file_ops.py")
 ALLOWED_RENAME_FUNCTION = "finalize_partial"
 
+# Ubicaciones autorizadas para integración propia o lanzamiento de ayudantes:
+# - autostart/api.py: escribe/retira únicamente su LaunchAgent propio de macOS
+#   (y su valor Run propio de Windows vía winreg).
+# - keychain.py: invoca /usr/bin/security (Llavero de macOS), sin shell.
+# - uninstall/api.py: lanza el desinstalador externo por plataforma, sin shell.
+ALLOWED_OWN_INTEGRATION_FILES = {Path("slices/autostart/api.py")}
+ALLOWED_SUBPROCESS_FILES = {
+    Path("slices/settings/adapters/keychain.py"),
+    Path("slices/uninstall/api.py"),
+}
+SUBPROCESS_CALLS = {
+    "subprocess.run",
+    "subprocess.Popen",
+    "subprocess.call",
+    "subprocess.check_call",
+    "subprocess.check_output",
+}
+
 
 class _GuardVisitor(ast.NodeVisitor):
     def __init__(self, relative_path: Path) -> None:
@@ -92,17 +110,20 @@ class _GuardVisitor(ast.NodeVisitor):
         )
 
     # -- imports --------------------------------------------------------
+    def _import_allowed(self, root: str) -> bool:
+        return root == "subprocess" and self.relative_path in ALLOWED_SUBPROCESS_FILES
+
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
             root = alias.name.split(".")[0]
-            if root in FORBIDDEN_IMPORTS:
+            if root in FORBIDDEN_IMPORTS and not self._import_allowed(root):
                 self._add(node, f"import prohibido: {alias.name}")
         self.generic_visit(node)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         module = node.module or ""
         root = module.split(".")[0]
-        if root in FORBIDDEN_IMPORTS:
+        if root in FORBIDDEN_IMPORTS and not self._import_allowed(root):
             self._add(node, f"import prohibido: {module}")
         self.generic_visit(node)
 
@@ -127,11 +148,26 @@ class _GuardVisitor(ast.NodeVisitor):
         elif qualified in FORBIDDEN_QUALIFIED_CALLS:
             self._add(node, f"llamada prohibida: {qualified}")
 
+        if qualified in SUBPROCESS_CALLS:
+            for keyword in node.keywords:
+                if keyword.arg == "shell":
+                    if not (
+                        isinstance(keyword.value, ast.Constant)
+                        and keyword.value.value is False
+                    ):
+                        self._add(node, "subprocess con shell activado o no verificable")
+                if keyword.arg == "executable":
+                    self._add(node, "subprocess con executable personalizado no permitido")
+
         if isinstance(node.func, ast.Attribute):
             attr = node.func.attr
             if attr in FORBIDDEN_ATTR_CALLS_ALWAYS:
                 # Path.open(...) no coincide; estos nombres siempre son destructivos.
-                if qualified not in ("json.dump",):
+                own_integration = (
+                    attr in {"unlink", "write_text"}
+                    and self.relative_path in ALLOWED_OWN_INTEGRATION_FILES
+                )
+                if qualified not in ("json.dump",) and not own_integration:
                     self._add(node, f"método prohibido: .{attr}()")
             elif attr == "rename":
                 if not (qualified == "os.rename" and self._inside_allowed_rename()):
@@ -219,6 +255,11 @@ class NoDeleteGuardTests(unittest.TestCase):
             "shutil": "import shutil\ndef f(p):\n    shutil.rmtree(p)\n",
             "modo_variable": "def f(p, modo):\n    return open(p, modo)\n",
             "subprocess": "import subprocess\n",
+            "shell_true": (
+                "import subprocess\n"
+                "def f(args):\n"
+                "    subprocess.run(args, shell=True)\n"
+            ),
         }
         for label, source in samples.items():
             with self.subTest(label=label):

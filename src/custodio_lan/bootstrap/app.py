@@ -13,6 +13,8 @@ from custodio_lan.shared.logging_setup import configure_logging
 from custodio_lan.shared.paths import default_data_dir
 from custodio_lan.shared.time_utils import parse_iso
 from custodio_lan.slices.autostart.api import (
+    AutostartController,
+    MacAutostart,
     NoopAutostart,
     WindowsAutostart,
     build_autostart_command,
@@ -50,6 +52,8 @@ from custodio_lan.slices.settings.api import (
     parse_clock_time,
 )
 from custodio_lan.slices.settings.adapters.dpapi import DpapiSecretProtector
+from custodio_lan.slices.settings.adapters.keychain import MacKeychainSecretProtector
+from custodio_lan.slices.settings.ports import SecretProtector
 from custodio_lan.slices.uninstall.api import UninstallLauncher
 
 logger = logging.getLogger(__name__)
@@ -61,7 +65,7 @@ def _project_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def _autostart_command() -> str:
+def _windows_autostart_command() -> str:
     project_root = _project_root()
     launcher = project_root / "custodio-lan.pyw"
     executable = Path(sys.executable)
@@ -70,6 +74,32 @@ def _autostart_command() -> str:
         if candidate.is_file():
             executable = candidate
     return build_autostart_command(executable, launcher)
+
+
+def _mac_launch_arguments() -> tuple[str, str]:
+    project_root = _project_root()
+    launcher = project_root / "custodio-lan.pyw"
+    venv_python = project_root / ".venv" / "bin" / "python"
+    executable = venv_python if venv_python.is_file() else Path(sys.executable)
+    # No se resuelve el symlink de .venv/bin/python: resolverlo apuntaría al
+    # Python base del framework y se perdería el entorno virtual.
+    return str(executable.absolute()), str(launcher.absolute())
+
+
+def _autostart_setup() -> tuple[AutostartController, str]:
+    if sys.platform == "win32":
+        return WindowsAutostart(), _windows_autostart_command()
+    if sys.platform == "darwin":
+        return MacAutostart(_mac_launch_arguments()), ""
+    return NoopAutostart(), ""
+
+
+def _secret_protector() -> SecretProtector:
+    if sys.platform == "win32":
+        return DpapiSecretProtector()
+    if sys.platform == "darwin":
+        return MacKeychainSecretProtector()
+    raise SettingsError("custodio-lan solo está soportado en Windows 10/11 y macOS")
 
 
 def _first_run(settings_service: SettingsService) -> bool:
@@ -86,7 +116,7 @@ def _run_application(data_dir: Path) -> int:
     clock = SystemClock()
     settings_service = SettingsService(
         VersionedConfigRepository(data_dir / "config"),
-        DpapiSecretProtector(),
+        _secret_protector(),
         clock,
     )
     history_service = HistoryService(
@@ -188,7 +218,9 @@ def _run_application(data_dir: Path) -> int:
 
     coordinator = BackupCoordinator(
         runner=BackupRunner(
-            history_service, clock, network=WindowsSmbAuthenticator()
+            history_service,
+            clock,
+            network=WindowsSmbAuthenticator() if sys.platform == "win32" else None,
         ),
         history=history_service,
         notifier=SmtpFailureNotifier(),
@@ -210,7 +242,7 @@ def _run_application(data_dir: Path) -> int:
         on_due=coordinator.submit_scheduled,
     )
 
-    autostart = WindowsAutostart() if sys.platform == "win32" else NoopAutostart()
+    autostart, autostart_command = _autostart_setup()
     first_run = _first_run(settings_service)
 
     from custodio_lan.slices.tray.api import TrayApplication
@@ -223,7 +255,7 @@ def _run_application(data_dir: Path) -> int:
         cluster_service=cluster_service,
         uninstall_launcher=UninstallLauncher(_project_root()),
         autostart=autostart,
-        autostart_command=_autostart_command(),
+        autostart_command=autostart_command,
         first_run=first_run,
     )
     cluster_service.start()
@@ -240,12 +272,15 @@ def _run_application(data_dir: Path) -> int:
 
 def run_application(data_dir: Path | None = None) -> int:
     """Arranca la aplicación completa; devuelve un código de salida."""
-    if sys.platform != "win32":
-        logger.error("custodio-lan solo está soportado en Windows 10/11")
+    if sys.platform not in ("win32", "darwin"):
+        logger.error("custodio-lan solo está soportado en Windows 10/11 y macOS")
         return 1
-    directory = data_dir or default_data_dir()
+    directory = Path(data_dir) if data_dir is not None else default_data_dir()
     configure_logging(directory / "logs" / "app.log")
-    guard = SingleInstanceGuard(_INSTANCE_MUTEX)
+    guard = SingleInstanceGuard(
+        _INSTANCE_MUTEX,
+        lock_path=directory / "instance.lock" if sys.platform != "win32" else None,
+    )
     try:
         if not guard.acquire():
             show_message_box(

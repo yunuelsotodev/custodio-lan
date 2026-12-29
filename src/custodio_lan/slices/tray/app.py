@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -11,6 +12,7 @@ import pystray
 from PIL import Image
 from tkinter import messagebox
 
+from custodio_lan.shared.paths import default_data_dir
 from custodio_lan.slices.autostart.api import AutostartController
 from custodio_lan.slices.backups.api import (
     BackupCoordinator,
@@ -163,15 +165,29 @@ class TrayApplication:
             return
         self._window.show("config")
         program_folder = str(self._uninstall_launcher.project_root)
+        preserved_data = str(default_data_dir())
+        if sys.platform == "darwin":
+            removed_integration = "el inicio automático (LaunchAgent)"
+            closing_note = (
+                "La aplicación se cerrará y se eliminará la carpeta del programa. "
+                "¿Quieres continuar?"
+            )
+        else:
+            removed_integration = (
+                "el inicio automático, la regla de firewall y los accesos directos estándar"
+            )
+            closing_note = (
+                "La aplicación se cerrará y Windows pedirá permisos de administrador. "
+                "¿Quieres continuar?"
+            )
         message = (
-            "Se eliminarán la carpeta del programa (incluido .venv, código y lanzadores), "
-            "el inicio automático, la regla de firewall y los accesos directos estándar:\n\n"
+            "Se eliminarán la carpeta del programa (incluido .venv, código y lanzadores) "
+            f"y {removed_integration}:\n\n"
             f"{program_folder}\n\n"
             "Se conservarán intactos:\n"
-            "• La configuración, el historial y los logs en %LOCALAPPDATA%\\custodio-lan\n"
+            f"• La configuración, el historial y los logs en {preserved_data}\n"
             "• Todos los respaldos guardados en el NAS\n\n"
-            "La aplicación se cerrará y Windows pedirá permisos de administrador. "
-            "¿Quieres continuar?"
+            f"{closing_note}"
         )
         if not self._window.ask_yes_no("Desinstalar custodio-lan", message):
             return
@@ -225,21 +241,26 @@ class TrayApplication:
     # ------------------------------------------------------------------
     # Ciclo de vida
     # ------------------------------------------------------------------
+    def _post_tray_failure(self) -> None:
+        if self._closing:
+            return
+
+        def recover() -> None:
+            self._window.show("config")
+            self._window.show_warning(
+                "Bandeja del sistema",
+                "No se pudo iniciar la bandeja del sistema. La ventana seguirá "
+                "disponible, pero revisa el registro de la aplicación.",
+            )
+
+        self._dispatcher.post(recover)
+
     def _run_tray_loop(self) -> None:
         try:
             self._icon.run()
         except Exception:
             logger.exception("La bandeja del sistema se detuvo inesperadamente")
-            if not self._closing:
-                def recover() -> None:
-                    self._window.show("config")
-                    self._window.show_warning(
-                        "Bandeja del sistema",
-                        "No se pudo iniciar la bandeja del sistema. La ventana seguirá "
-                        "disponible, pero revisa el registro de la aplicación.",
-                    )
-
-                self._dispatcher.post(recover)
+            self._post_tray_failure()
 
     def _post_startup(self) -> None:
         if self._first_run:
@@ -248,10 +269,19 @@ class TrayApplication:
 
     def run(self) -> None:
         self._dispatcher.start()
-        self._tray_thread = threading.Thread(
-            target=self._run_tray_loop, name="bandeja-sistema", daemon=True
-        )
-        self._tray_thread.start()
+        if sys.platform == "darwin":
+            # En macOS pystray debe integrarse con el runloop de Cocoa que
+            # conduce Tkinter en el hilo principal (run_detached).
+            try:
+                self._icon.run_detached()
+            except Exception:
+                logger.exception("No se pudo iniciar la bandeja de macOS")
+                self._post_tray_failure()
+        else:
+            self._tray_thread = threading.Thread(
+                target=self._run_tray_loop, name="bandeja-sistema", daemon=True
+            )
+            self._tray_thread.start()
         self._root.after(120, self._post_startup)
         self._root.mainloop()
 

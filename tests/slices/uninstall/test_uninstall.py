@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from custodio_lan.slices.uninstall.api import (
+    MACOS_UNINSTALLER_FILENAME,
     UNINSTALLER_FILENAME,
     UninstallError,
     UninstallLauncher,
@@ -73,6 +74,47 @@ class UninstallLauncherTests(unittest.TestCase):
             launcher.launch()
         self.assertEqual(started, [])
         self.assertEqual(list(self.temp_dir.iterdir()), [])
+
+    def test_macos_launch_uses_temp_copy_and_detached_bash(self) -> None:
+        mac_script_bytes = b"#!/bin/bash\necho mac-uninstall-test\n"
+        (self.project_root / MACOS_UNINSTALLER_FILENAME).write_bytes(mac_script_bytes)
+        calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+        def fake_popen(*args: object, **kwargs: object) -> object:
+            calls.append((args, kwargs))
+            return object()
+
+        launcher = UninstallLauncher(
+            self.project_root,
+            popen=fake_popen,
+            platform_name="darwin",
+            temp_dir=self.temp_dir,
+        )
+        temp_path = launcher.launch()
+        self.assertEqual(temp_path.parent, self.temp_dir)
+        self.assertEqual(temp_path.suffix, ".command")
+        self.assertEqual(temp_path.read_bytes(), mac_script_bytes)
+        self.assertEqual(len(calls), 1)
+        args, kwargs = calls[0]
+        command = args[0]
+        self.assertEqual(
+            command,
+            [
+                "/bin/bash",
+                str(temp_path),
+                str(self.project_root.resolve()),
+                str(os.getpid()),
+            ],
+        )
+        self.assertTrue(kwargs["start_new_session"])
+        self.assertTrue(kwargs["close_fds"])
+        self.assertNotIn("shell", kwargs)
+        self.assertEqual(kwargs["stdin"], -3)  # subprocess.DEVNULL
+        # El script original sigue intacto.
+        self.assertEqual(
+            (self.project_root / MACOS_UNINSTALLER_FILENAME).read_bytes(),
+            mac_script_bytes,
+        )
 
     def test_startfile_failure_raises_uninstall_error(self) -> None:
         def failing_start(_path: str) -> None:
