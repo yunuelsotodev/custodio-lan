@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -156,6 +157,7 @@ class BackupRequest:
     start_reason: StartReason
     reason_detail: str
     scheduled_for: datetime | None = None
+    cancel_check: Callable[[], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -197,6 +199,8 @@ class FileCopier(Protocol):
         source_path: Path,
         staging_path: Path,
         final_path: Path,
+        *,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> CopyOutcome:
         """Copia, verifica y finaliza un archivo; lanza BackupError si falla."""
 

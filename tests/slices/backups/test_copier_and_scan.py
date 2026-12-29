@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from custodio_lan.slices.backups.api import (
+    BackupCancelledError,
     BackupScanError,
     DestinationExistsError,
     ExclusiveFileCopier,
@@ -45,6 +46,24 @@ class ExclusiveFileCopierTests(unittest.TestCase):
         self.assertEqual(final.read_text(encoding="utf-8"), "ORIGINAL")
         # El parcial propio no se borra.
         self.assertEqual(staging.read_text(encoding="utf-8"), "datos importantes")
+
+    def test_cancel_during_copy_raises_and_keeps_partial(self) -> None:
+        source = self.root / "grande.bin"
+        source.write_bytes(b"abcdefghij")
+        staging = self.root / "run-cancel" / ".staging" / "x.partial"
+        final = self.root / "run-cancel" / "data" / "grande.bin"
+        checks = {"count": 0}
+
+        def cancel_check() -> bool:
+            checks["count"] += 1
+            return checks["count"] > 2
+
+        with self.assertRaises(BackupCancelledError):
+            self.copier.copy_verified(
+                source, staging, final, cancel_check=cancel_check
+            )
+        self.assertFalse(final.exists())
+        self.assertEqual(staging.read_bytes(), b"abcd")
 
     def test_existing_staging_is_never_overwritten(self) -> None:
         staging = self.root / "run" / ".staging" / "x.partial"

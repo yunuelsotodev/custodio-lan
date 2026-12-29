@@ -29,6 +29,10 @@ class DestinationExistsError(BackupError):
     """El destino ya existe; nunca se sobrescribe."""
 
 
+class BackupCancelledError(BackupError):
+    """El usuario detuvo la ejecución del respaldo."""
+
+
 class ManifestError(BackupError):
     """El manifiesto no se pudo leer o no es válido."""
 

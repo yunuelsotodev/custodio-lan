@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
@@ -11,6 +12,7 @@ from custodio_lan.shared.clock import Clock
 from custodio_lan.shared.file_ops import create_unique_directory, write_new_text
 from custodio_lan.shared.time_utils import to_iso, to_utc
 from custodio_lan.slices.backups.errors import (
+    BackupCancelledError,
     BackupCopyError,
     BackupError,
     ManifestError,
@@ -50,6 +52,11 @@ logger = logging.getLogger(__name__)
 
 def _new_run_id(started_at: datetime) -> str:
     return f"{started_at.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}"
+
+
+def _raise_if_cancelled(cancel_check: Callable[[], bool] | None) -> None:
+    if cancel_check is not None and cancel_check():
+        raise BackupCancelledError("Respaldo detenido por el usuario.")
 
 
 def _summarize_copy_failures(failures: tuple[FileFailure, ...]) -> str:
@@ -195,8 +202,10 @@ class BackupRunner:
         files_unchanged = 0
         bytes_copied = 0
         failed_files: list[FileFailure] = []
+        cancel_check = request.cancel_check
 
         try:
+            _raise_if_cancelled(cancel_check)
             if preflight_error is not None:
                 raise preflight_error
             if (
@@ -238,9 +247,15 @@ class BackupRunner:
                     / Path(*relative.parts)
                 )
                 try:
+                    _raise_if_cancelled(cancel_check)
                     outcome = self._copier.copy_verified(
-                        scanned_file.absolute_path, staging_path, final_path
+                        scanned_file.absolute_path,
+                        staging_path,
+                        final_path,
+                        cancel_check=cancel_check,
                     )
+                except BackupCancelledError:
+                    raise
                 except (BackupError, OSError) as exc:
                     detail = str(exc).strip() or type(exc).__name__
                     failed_files.append(
@@ -271,6 +286,7 @@ class BackupRunner:
                 files_copied += 1
                 bytes_copied += outcome.size
 
+            _raise_if_cancelled(cancel_check)
             if failed_files:
                 raise BackupCopyError(_summarize_copy_failures(tuple(failed_files)))
 

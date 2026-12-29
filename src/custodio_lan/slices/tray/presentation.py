@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import date, datetime
 
 from custodio_lan.shared.formatting import (
     format_bytes,
@@ -51,6 +52,40 @@ NOTIFICATION_LABELS: dict[NotificationStatus, str] = {
     NotificationStatus.FALLIDO: "fallido",
     NotificationStatus.OMITIDO: "omitido",
 }
+
+
+def history_status_tone(status: RunStatus) -> str:
+    """Tono del foco de estado para una ejecución del historial."""
+    if status is RunStatus.EXITO:
+        return "success"
+    if status is RunStatus.FALLO:
+        return "error"
+    if status is RunStatus.EN_CURSO:
+        return "warning"
+    return "neutral"
+
+
+def client_status_tone(view: ClusterClientView) -> str:
+    """Tono del foco de estado para un equipo del clúster."""
+    if view.running:
+        return "warning"
+    if view.online or view.is_self:
+        return "success"
+    return "neutral"
+
+
+def matches_local_date(
+    moment: datetime,
+    date_from: date | None,
+    date_to: date | None,
+) -> bool:
+    """Comprueba si la fecha local de `moment` está dentro del rango dado."""
+    day = moment.astimezone().date()
+    if date_from is not None and day < date_from:
+        return False
+    if date_to is not None and day > date_to:
+        return False
+    return True
 
 
 def run_duration_seconds(run: RunRecord) -> float:
@@ -197,3 +232,92 @@ def format_cluster_run_detail(view: ClusterRunView) -> str:
         "",
     ]
     return "\n".join(header) + format_run_detail(view.run)
+
+
+# ----------------------------------------------------------------------
+# Exportación a Excel del historial (con los filtros aplicados)
+# ----------------------------------------------------------------------
+HISTORY_EXPORT_RUN_HEADERS: tuple[str, ...] = (
+    "Inicio",
+    "Fin",
+    "Duración (s)",
+    "Tipo",
+    "Estado",
+    "Razón de inicio",
+    "Detalle del motivo",
+    "Hora programada original",
+    "Archivos copiados",
+    "Archivos sin cambios",
+    "Archivos con error",
+    "Bytes copiados",
+    "Destino",
+    "Carpetas de origen",
+    "Carpeta de la ejecución",
+    "Manifiesto",
+    "Error",
+    "Archivos que no se pudieron copiar",
+    "Aviso por correo",
+    "Recuperada",
+)
+HISTORY_EXPORT_CLUSTER_HEADERS: tuple[str, ...] = (
+    "Equipo",
+    "Apodo",
+    "Usuario",
+    *HISTORY_EXPORT_RUN_HEADERS,
+)
+
+
+def _export_run_row(run: RunRecord) -> list[object]:
+    error = ""
+    if run.error_type or run.error_message:
+        error = f"{run.error_type or 'Error'}: {run.error_message or ''}".strip().rstrip(":")
+    failed_files = "\n".join(
+        f"{failure.source_path}: {failure.error_type}: {failure.error_message}"
+        for failure in run.failed_files
+    )
+    return [
+        format_local_datetime(run.started_at),
+        format_local_datetime(run.finished_at) if run.finished_at else "En curso",
+        round(run_duration_seconds(run), 2),
+        TYPE_LABELS.get(run.run_type, run.run_type.value),
+        STATUS_LABELS.get(run.status, run.status.value),
+        REASON_LABELS.get(run.start_reason, run.start_reason.value),
+        run.reason_detail,
+        format_local_datetime(run.scheduled_for) if run.scheduled_for else "",
+        run.files_copied,
+        run.files_unchanged,
+        run.files_failed,
+        run.bytes_copied,
+        run.destination_root,
+        "\n".join(run.source_paths),
+        run.run_dir or "",
+        run.manifest_path or "",
+        error,
+        failed_files,
+        format_notification(run),
+        "Sí" if run.recovered else "No",
+    ]
+
+
+def build_local_history_export(
+    runs: Sequence[RunRecord],
+) -> tuple[list[str], list[list[object]]]:
+    headers = list(HISTORY_EXPORT_RUN_HEADERS)
+    return headers, [_export_run_row(run) for run in runs]
+
+
+def build_cluster_history_export(
+    views: Sequence[ClusterRunView],
+) -> tuple[list[str], list[list[object]]]:
+    headers = list(HISTORY_EXPORT_CLUSTER_HEADERS)
+    rows: list[list[object]] = []
+    for view in views:
+        rows.append(
+            [
+                view.computer_name,
+                view.alias or "",
+                view.username,
+                *_export_run_row(view.run),
+            ]
+        )
+    return headers, rows

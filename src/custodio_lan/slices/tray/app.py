@@ -113,6 +113,7 @@ class TrayApplication:
             ),
             pystray.MenuItem("Ver historial", self._tray_open_history),
             pystray.MenuItem("Ejecutar respaldo ahora", self._tray_run_now),
+            pystray.MenuItem("Detener respaldo", self._tray_stop_backup),
             pystray.MenuItem("Buscar actualizaciones", self._tray_check_updates),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Desinstalar custodio-lan", self._tray_uninstall),
@@ -152,6 +153,9 @@ class TrayApplication:
         else:
             self._notify("Configura primero el respaldo antes de ejecutarlo.")
             self._dispatcher.post(lambda: self._window.show("config"))
+
+    def _tray_stop_backup(self, _icon: object = None, _item: object = None) -> None:
+        self._dispatcher.post(self._window.request_stop_backup)
 
     def _tray_check_updates(self, _icon: object = None, _item: object = None) -> None:
         def open_and_check() -> None:
@@ -593,6 +597,10 @@ class TrayApplication:
                 self._notify(
                     f"Respaldo {result.run_type.value} completado: "
                     f"{result.files_copied} archivos copiados."
+                )
+            elif result.error_type == "BackupCancelledError":
+                self._notify(
+                    "Respaldo detenido por el usuario. Se conservan los archivos parciales."
                 )
             else:
                 self._notify(

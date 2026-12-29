@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,6 +17,7 @@ from tests.support import (
     UTC_ZONE,
 )
 from custodio_lan.slices.backups.api import (
+    BackupCancelledError,
     BackupCoordinator,
     BackupCopyError,
     BackupJobSpec,
@@ -48,11 +50,44 @@ class BlockingCopier:
         self.started = threading.Event()
         self.release = threading.Event()
 
-    def copy_verified(self, source_path: Path, staging_path: Path, final_path: Path) -> CopyOutcome:
+    def copy_verified(
+        self,
+        source_path: Path,
+        staging_path: Path,
+        final_path: Path,
+        *,
+        cancel_check: object = None,
+    ) -> CopyOutcome:
         self.started.set()
         if not self.release.wait(timeout=5.0):
             raise BackupCopyError("Tiempo de espera agotado en el copiador de prueba")
-        return self._delegate.copy_verified(source_path, staging_path, final_path)
+        return self._delegate.copy_verified(
+            source_path, staging_path, final_path, cancel_check=cancel_check  # type: ignore[arg-type]
+        )
+
+
+class CancellableWaitCopier:
+    """Espera hasta que el coordinador envíe la señal de cancelación."""
+
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self._delegate = ExclusiveFileCopier()
+
+    def copy_verified(
+        self,
+        source_path: Path,
+        staging_path: Path,
+        final_path: Path,
+        *,
+        cancel_check: object = None,
+    ) -> CopyOutcome:
+        self.started.set()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if callable(cancel_check) and cancel_check():
+                raise BackupCancelledError("Respaldo detenido por el usuario.")
+            time.sleep(0.005)
+        raise BackupCopyError("Tiempo de espera agotado en el copiador cancelable")
 
 
 class CoordinatorTests(unittest.TestCase):
@@ -130,6 +165,35 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(runs[0].reason_detail, "Ejecución manual solicitada por el usuario.")
         self.assertIsNone(runs[0].scheduled_for)
         self.assertIsNone(runs[0].notification_status)
+
+    def test_cancel_current_stops_running_backup_without_email(self) -> None:
+        copier = CancellableWaitCopier()
+        coordinator = self._start(copier)
+        results = []
+        coordinator.add_listener(results.append)
+        self.assertFalse(coordinator.cancel_current())
+        self.assertEqual(coordinator.submit_manual(), ManualRunStatus.ACEPTADO)
+        self.assertTrue(copier.started.wait(timeout=3.0))
+        self.assertTrue(coordinator.is_running)
+        self.assertTrue(coordinator.cancel_current())
+        self.assertTrue(coordinator.wait_until_idle(timeout=5.0))
+        self.assertFalse(coordinator.is_running)
+        self.assertFalse(coordinator.cancel_current())
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].status, RunStatus.FALLO)
+        self.assertEqual(results[0].error_type, "BackupCancelledError")
+        # Una cancelación manual no envía correo de fallo.
+        self.assertEqual(self.notifier.sent, [])
+        record = self.history.list_runs()[0]
+        self.assertEqual(record.status, RunStatus.FALLO)
+        self.assertEqual(record.error_type, "BackupCancelledError")
+        self.assertIn("detenido por el usuario", record.error_message or "")
+        self.assertIsNone(record.notification_status)
+        assert record.run_dir is not None
+        self.assertTrue((Path(record.run_dir) / "FALLO.txt").is_file())
+        self.assertFalse((Path(record.run_dir) / "manifest.json").exists())
+        self.assertIsNone(self.history.latest_baseline("respaldo-semanal"))
 
     def test_manual_failure_sends_email_and_records_notification(self) -> None:
         coordinator = self._start(FailingCopier("b.txt"))

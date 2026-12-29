@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
 from custodio_lan.shared.file_ops import ensure_directory, finalize_partial
 from custodio_lan.slices.backups.errors import (
+    BackupCancelledError,
     BackupCopyError,
     BackupIntegrityError,
     BackupScanError,
@@ -105,11 +107,21 @@ def scan_source(source: SourceSpec) -> ScanResult:
     return ScanResult(files=tuple(files), skipped_links=skipped_links)
 
 
-def _sha256_file(path: Path, chunk_size: int) -> tuple[str, int]:
+def _check_cancelled(cancel_check: Callable[[], bool] | None) -> None:
+    if cancel_check is not None and cancel_check():
+        raise BackupCancelledError("Respaldo detenido por el usuario.")
+
+
+def _sha256_file(
+    path: Path,
+    chunk_size: int,
+    cancel_check: Callable[[], bool] | None = None,
+) -> tuple[str, int]:
     digest = hashlib.sha256()
     total = 0
     with path.open("rb") as handle:
         while True:
+            _check_cancelled(cancel_check)
             chunk = handle.read(chunk_size)
             if not chunk:
                 break
@@ -131,7 +143,10 @@ class ExclusiveFileCopier:
         source_path: Path,
         staging_path: Path,
         final_path: Path,
+        *,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> CopyOutcome:
+        _check_cancelled(cancel_check)
         try:
             before = source_path.stat()
         except OSError as exc:
@@ -145,6 +160,7 @@ class ExclusiveFileCopier:
         try:
             with source_path.open("rb") as source_handle, staging_path.open("xb") as staging_handle:
                 while True:
+                    _check_cancelled(cancel_check)
                     chunk = source_handle.read(self._chunk_size)
                     if not chunk:
                         break
@@ -172,7 +188,9 @@ class ExclusiveFileCopier:
 
         expected_digest = digest.hexdigest()
         try:
-            actual_digest, verified_size = _sha256_file(staging_path, self._chunk_size)
+            actual_digest, verified_size = _sha256_file(
+                staging_path, self._chunk_size, cancel_check
+            )
         except OSError as exc:
             raise BackupCopyError(
                 f"No se pudo verificar la copia parcial {staging_path}: {exc}"
@@ -181,6 +199,7 @@ class ExclusiveFileCopier:
             raise BackupIntegrityError(
                 f"La verificación de integridad falló para {source_path}"
             )
+        _check_cancelled(cancel_check)
 
         if final_path.exists():
             raise DestinationExistsError(

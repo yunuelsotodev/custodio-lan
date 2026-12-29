@@ -84,6 +84,7 @@ class BackupCoordinator:
         self._pending = 0
         self._recovering = False
         self._worker: threading.Thread | None = None
+        self._cancel_event: threading.Event | None = None
         self._listeners: list[RunListener] = []
         self._listeners_lock = threading.Lock()
 
@@ -115,6 +116,21 @@ class BackupCoordinator:
     def is_busy(self) -> bool:
         with self._condition:
             return self._pending > 0 or self._recovering
+
+    @property
+    def is_running(self) -> bool:
+        """Indica si hay un respaldo ejecutándose ahora mismo."""
+        with self._condition:
+            return self._cancel_event is not None
+
+    def cancel_current(self) -> bool:
+        """Pide detener la ejecución en curso; devuelve True si la señaló."""
+        with self._condition:
+            event = self._cancel_event
+            if event is None:
+                return False
+            event.set()
+            return True
 
     def wait_until_idle(self, timeout: float | None = None) -> bool:
         """Espera a que no haya ejecuciones pendientes (útil en pruebas)."""
@@ -200,19 +216,35 @@ class BackupCoordinator:
             self._notify_failure(record.run_id, self._report_from_record(record))
 
     def _process_queued(self, item: _QueuedRun) -> None:
-        request = self._build_request(item)
-        result = self._runner.run(request)
-        if result.status is RunStatus.FALLO:
+        cancel_event = threading.Event()
+        with self._condition:
+            self._cancel_event = cancel_event
+        try:
+            request = self._build_request(item, cancel_event.is_set)
+            result = self._runner.run(request)
+        finally:
+            with self._condition:
+                self._cancel_event = None
+                self._condition.notify_all()
+        if (
+            result.status is RunStatus.FALLO
+            and result.error_type != "BackupCancelledError"
+        ):
             self._notify_failure(result.run_id, self._report_from_result(result))
         self._emit_result(result)
 
-    def _build_request(self, item: _QueuedRun) -> BackupRequest:
+    def _build_request(
+        self,
+        item: _QueuedRun,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> BackupRequest:
         if item.trigger is None:
             return BackupRequest(
                 job=item.job,
                 start_reason=StartReason.MANUAL,
                 reason_detail="Ejecución manual solicitada por el usuario.",
                 scheduled_for=None,
+                cancel_check=cancel_check,
             )
         trigger = item.trigger
         scheduled_for = trigger.scheduled_for
@@ -224,6 +256,7 @@ class BackupCoordinator:
                 start_reason=StartReason.PROGRAMADA,
                 reason_detail="Ejecución en la hora programada.",
                 scheduled_for=scheduled_for,
+                cancel_check=cancel_check,
             )
         if trigger.overdue and trigger.missed_reason:
             detail = trigger.missed_reason
@@ -234,6 +267,7 @@ class BackupCoordinator:
             start_reason=StartReason.RECUPERADA_POR_OMISION,
             reason_detail=detail,
             scheduled_for=scheduled_for,
+            cancel_check=cancel_check,
         )
 
     # ------------------------------------------------------------------

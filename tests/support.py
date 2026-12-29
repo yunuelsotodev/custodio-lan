@@ -151,6 +151,8 @@ class FailingCopier:
         source_path: Path,
         staging_path: Path,
         final_path: Path,
+        *,
+        cancel_check: object = None,
     ) -> CopyOutcome:
         if self._fail_on_name is not None and source_path.name == self._fail_on_name:
             # Simula un fallo a mitad de copia: deja un .partial propio sin finalizar.
@@ -158,7 +160,9 @@ class FailingCopier:
             with staging_path.open("xb") as handle:
                 handle.write(source_path.read_bytes())
             raise BackupCopyError(f"Fallo simulado al copiar {source_path.name}")
-        return self._delegate.copy_verified(source_path, staging_path, final_path)
+        return self._delegate.copy_verified(
+            source_path, staging_path, final_path, cancel_check=cancel_check  # type: ignore[arg-type]
+        )
 
 
 class FailingNotifierConfig:

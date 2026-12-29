@@ -6,6 +6,7 @@ from custodio_lan.slices.backups.coordinator import (
     ManualRunStatus,
 )
 from custodio_lan.slices.backups.errors import (
+    BackupCancelledError,
     BackupCopyError,
     BackupError,
     BackupIntegrityError,
@@ -50,6 +51,7 @@ __all__ = [
     "MANIFEST_SCHEMA_VERSION",
     "MANIFEST_STATUS_COMPLETED",
     "STAGING_DIRNAME",
+    "BackupCancelledError",
     "BackupCoordinator",
     "BackupCopyError",
     "BackupError",

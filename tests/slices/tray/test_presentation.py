@@ -15,6 +15,9 @@ from custodio_lan.slices.history.api import (
 )
 from custodio_lan.slices.cluster.api import ClusterClientView, ClusterRunView
 from custodio_lan.slices.tray.presentation import (
+    build_cluster_history_export,
+    build_local_history_export,
+    client_status_tone,
     format_client_row,
     format_client_status,
     format_cluster_history_row,
@@ -23,6 +26,8 @@ from custodio_lan.slices.tray.presentation import (
     format_history_summary,
     format_notification,
     format_run_detail,
+    history_status_tone,
+    matches_local_date,
 )
 
 
@@ -128,6 +133,100 @@ class PresentationTests(unittest.TestCase):
             ),
             "Omitido: Sin SMTP",
         )
+
+    def test_status_tones_for_history_and_clients(self) -> None:
+        self.assertEqual(history_status_tone(RunStatus.EXITO), "success")
+        self.assertEqual(history_status_tone(RunStatus.FALLO), "error")
+        self.assertEqual(history_status_tone(RunStatus.EN_CURSO), "warning")
+
+        started = datetime(2027, 1, 4, 19, 0, 5, tzinfo=timezone.utc)
+
+        def client(**overrides: object) -> ClusterClientView:
+            values: dict[str, object] = {
+                "node_id": "user-1",
+                "computer_name": "PC-MARIA",
+                "username": "maria",
+                "is_self": False,
+                "online": True,
+                "running": False,
+                "last_seen_at": started,
+                "last_ip": "192.168.1.20",
+            }
+            values.update(overrides)
+            return ClusterClientView(**values)  # type: ignore[arg-type]
+
+        self.assertEqual(client_status_tone(client()), "success")
+        self.assertEqual(client_status_tone(client(running=True)), "warning")
+        self.assertEqual(
+            client_status_tone(client(online=False, last_seen_at=None)), "neutral"
+        )
+        main = client(node_id="main-1", is_self=True, online=True)
+        self.assertEqual(client_status_tone(main), "success")
+        main_running = client(
+            node_id="main-1", is_self=True, online=True, running=True
+        )
+        self.assertEqual(client_status_tone(main_running), "warning")
+
+    def test_date_filter_matches_local_day_range(self) -> None:
+        from datetime import date, timedelta
+
+        run = _run()
+        local_day = run.started_at.astimezone().date()
+        self.assertTrue(matches_local_date(run.started_at, None, None))
+        self.assertTrue(matches_local_date(run.started_at, local_day, local_day))
+        self.assertFalse(
+            matches_local_date(run.started_at, local_day + timedelta(days=1), None)
+        )
+        self.assertFalse(
+            matches_local_date(run.started_at, None, local_day - timedelta(days=1))
+        )
+        self.assertTrue(
+            matches_local_date(
+                run.started_at, date.min, date.max
+            )
+        )
+
+    def test_history_export_builders_include_rows_and_failed_files(self) -> None:
+        failure = FileFailure(
+            source_path="C:\\Datos\\bloqueado.txt",
+            relative_path="bloqueado.txt",
+            error_type="BackupCopyError",
+            error_message="Permiso denegado",
+        )
+        run = _run(
+            status=RunStatus.FALLO,
+            error_type="BackupCopyError",
+            error_message="No se pudieron copiar 1 archivo(s)",
+            files_failed=1,
+            failed_files=(failure,),
+        )
+        headers, rows = build_local_history_export([run])
+        self.assertEqual(headers[0], "Inicio")
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(len(row), len(headers))
+        row_map = dict(zip(headers, row))
+        self.assertEqual(row_map["Tipo"], "Diferencial")
+        self.assertEqual(row_map["Estado"], "Fallo")
+        self.assertEqual(row_map["Razón de inicio"], "Programada")
+        self.assertEqual(row_map["Archivos copiados"], 2)
+        self.assertEqual(row_map["Archivos con error"], 1)
+        self.assertEqual(row_map["Bytes copiados"], 2048)
+        self.assertIn("bloqueado.txt", str(row_map["Archivos que no se pudieron copiar"]))
+        self.assertIn("BackupCopyError", str(row_map["Error"]))
+
+        view = ClusterRunView(
+            node_id="user-1",
+            computer_name="PC-MARIA",
+            username="maria",
+            is_self=False,
+            run=run,
+            alias="Casa de María",
+        )
+        cluster_headers, cluster_rows = build_cluster_history_export([view])
+        self.assertEqual(cluster_headers[:3], ["Equipo", "Apodo", "Usuario"])
+        self.assertEqual(cluster_rows[0][:3], ["PC-MARIA", "Casa de María", "maria"])
+        self.assertEqual(len(cluster_rows[0]), len(cluster_headers))
 
     def test_summary_counts(self) -> None:
         runs = [

@@ -7,6 +7,8 @@ import os
 import sys
 import tkinter as tk
 from collections.abc import Callable
+from datetime import date, datetime
+from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from uuid import uuid4
 
@@ -23,7 +25,12 @@ from custodio_lan.slices.cluster.api import (
     generate_cluster_key,
     local_ipv4_addresses,
 )
-from custodio_lan.slices.history.api import HistoryService, RunRecord
+from custodio_lan.slices.history.api import (
+    HistoryExportError,
+    HistoryService,
+    RunRecord,
+    write_history_xlsx,
+)
 from custodio_lan.slices.settings.api import (
     AppSettings,
     ClusterSettings,
@@ -39,13 +46,19 @@ from custodio_lan.slices.settings.api import (
 )
 from custodio_lan.slices.tray.presentation import (
     WEEKDAY_LABELS,
+    build_cluster_history_export,
+    build_local_history_export,
+    client_status_tone,
     format_client_row,
     format_cluster_history_row,
     format_cluster_run_detail,
     format_history_row,
     format_history_summary,
     format_run_detail,
+    history_status_tone,
+    matches_local_date,
 )
+from custodio_lan.slices.tray.status_icons import StatusIconSet
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +130,10 @@ class SettingsWindow:
         self._filter_node_by_label: dict[str, str | None] = {}
         self._clients_by_iid: dict[str, ClusterClientView] = {}
         self._clients_panel_visible = False
+        self._date_filter_from: date | None = None
+        self._date_filter_to: date | None = None
+        self._visible_local_runs: list[RunRecord] = []
+        self._visible_cluster_views: list[ClusterRunView] = []
         self._auto_refresh_id: str | None = None
 
         # Respaldo
@@ -147,6 +164,7 @@ class SettingsWindow:
         # Historial
         self._history_summary_var = tk.StringVar()
         self._history_filter_var = tk.StringVar(value="Todos los equipos")
+        self._date_filter_summary_var = tk.StringVar(value="Fechas: todas")
 
         # Actualizaciones
         self._update_status_var = tk.StringVar(
@@ -154,6 +172,7 @@ class SettingsWindow:
         )
 
         self._configure_root()
+        self._status_icons = StatusIconSet(self.root)
         self._build_ui()
         self._load_form()
         self.refresh_history()
@@ -192,6 +211,9 @@ class SettingsWindow:
         ttk.Button(actions, text="Respaldar ahora", command=self._on_run_now).pack(
             side="left", padx=(8, 0)
         )
+        ttk.Button(
+            actions, text="Detener respaldo", command=self.request_stop_backup
+        ).pack(side="left", padx=(8, 0))
         self._status_label = ttk.Label(
             actions,
             textvariable=self._status_var,
@@ -612,9 +634,13 @@ class SettingsWindow:
         self._clients_tree = ttk.Treeview(
             clients_tree_frame,
             columns=[column[0] for column in _CLIENT_COLUMNS],
-            show="headings",
+            show=("tree", "headings"),
             selectmode="browse",
             height=4,
+        )
+        self._clients_tree.heading("#0", text="")
+        self._clients_tree.column(
+            "#0", width=36, minwidth=36, stretch=False, anchor="center"
         )
         for key, heading, width, anchor, stretch in _CLIENT_COLUMNS:
             self._clients_tree.heading(key, text=heading)
@@ -657,15 +683,42 @@ class SettingsWindow:
             command=self._on_copy_detail,
         ).pack(side="right")
 
+        self._history_filter_row = ttk.Frame(self._history_bottom)
+        self._history_filter_row.pack(fill="x", pady=(0, 6))
+        ttk.Button(
+            self._history_filter_row,
+            text="Filtrar por fecha…",
+            command=self._on_filter_by_date,
+        ).pack(side="left")
+        self._clear_date_filter_button = ttk.Button(
+            self._history_filter_row,
+            text="Quitar filtro de fecha",
+            command=self._clear_date_filter,
+            state="disabled",
+        )
+        self._clear_date_filter_button.pack(side="left", padx=(6, 0))
+        ttk.Label(
+            self._history_filter_row,
+            textvariable=self._date_filter_summary_var,
+            style="Hint.TLabel",
+        ).pack(side="left", padx=(10, 0))
+        ttk.Button(
+            self._history_filter_row,
+            text="Exportar Excel…",
+            command=self._on_export_history,
+        ).pack(side="right")
+
         tree_frame = ttk.Frame(self._history_bottom)
         tree_frame.pack(fill="both", expand=True, pady=(0, 8))
         self._tree = ttk.Treeview(
             tree_frame,
             columns=[column[0] for column in _HISTORY_COLUMNS],
-            show="headings",
+            show=("tree", "headings"),
             selectmode="browse",
             height=11,
         )
+        self._tree.heading("#0", text="")
+        self._tree.column("#0", width=36, minwidth=36, stretch=False, anchor="center")
         for key, heading, width, anchor, stretch in _HISTORY_COLUMNS:
             self._tree.heading(key, text=heading)
             self._tree.column(
@@ -1176,6 +1229,31 @@ class SettingsWindow:
                 parent=self.root,
             )
 
+    def request_stop_backup(self) -> None:
+        if not self._coordinator.is_busy:
+            messagebox.showinfo(
+                "Detener respaldo",
+                "No hay ningún respaldo en curso.",
+                parent=self.root,
+            )
+            return
+        if not messagebox.askyesno(
+            "Detener respaldo",
+            "¿Detener el respaldo en curso?\n\nSe conservarán los archivos parciales "
+            "y la ejecución quedará registrada como detenida en el historial.",
+            parent=self.root,
+            icon="warning",
+        ):
+            return
+        if self._coordinator.cancel_current():
+            self._set_status(
+                "Deteniendo respaldo… se conservarán los archivos parciales."
+            )
+        else:
+            self._set_status(
+                "El respaldo está terminando; ya no se pudo detener.", error=True
+            )
+
     # ------------------------------------------------------------------
     # Historial (local o consolidado en el main)
     # ------------------------------------------------------------------
@@ -1223,14 +1301,26 @@ class SettingsWindow:
         self._filter_label.pack_forget()
         self._history_filter_combo.pack_forget()
         self._prepare_history_columns(main_mode=False)
-        runs = self._history_service.list_runs()
+        runs = [
+            run
+            for run in self._history_service.list_runs()
+            if matches_local_date(
+                run.started_at, self._date_filter_from, self._date_filter_to
+            )
+        ]
+        self._visible_local_runs = list(runs)
+        self._visible_cluster_views = []
         selected = self._tree.selection()
         self._run_details = {}
         self._tree.delete(*self._tree.get_children())
         for run in runs:
             iid = f"local|{run.run_id}"
             self._tree.insert(
-                "", "end", iid=iid, values=("", *format_history_row(run))
+                "",
+                "end",
+                iid=iid,
+                image=self._status_icons.get(history_status_tone(run.status)),
+                values=("", *format_history_row(run)),
             )
             self._run_details[iid] = format_run_detail(run)
         self._history_summary_var.set(format_history_summary(runs))
@@ -1300,15 +1390,24 @@ class SettingsWindow:
         filtered_views = [
             view
             for view in all_views
-            if selected_node is None or view.node_id == selected_node
+            if (selected_node is None or view.node_id == selected_node)
+            and matches_local_date(
+                view.run.started_at, self._date_filter_from, self._date_filter_to
+            )
         ]
+        self._visible_cluster_views = list(filtered_views)
+        self._visible_local_runs = []
         selected = self._tree.selection()
         self._run_details = {}
         self._tree.delete(*self._tree.get_children())
         for view in filtered_views:
             iid = f"{view.node_id}|{view.run.run_id}"
             self._tree.insert(
-                "", "end", iid=iid, values=format_cluster_history_row(view)
+                "",
+                "end",
+                iid=iid,
+                image=self._status_icons.get(history_status_tone(view.run.status)),
+                values=format_cluster_history_row(view),
             )
             self._run_details[iid] = format_cluster_run_detail(view)
         self._history_summary_var.set(
@@ -1340,6 +1439,7 @@ class SettingsWindow:
                 "",
                 "end",
                 iid=iid,
+                image=self._status_icons.get(client_status_tone(client)),
                 values=format_client_row(client, last_run.get(client.node_id)),
             )
         if selected:
@@ -1395,6 +1495,190 @@ class SettingsWindow:
     def _on_filter_changed(self, _event: object = None) -> None:
         if self._loaded.cluster.role is NodeRole.MAIN:
             self._refresh_main_history()
+
+    # ------------------------------------------------------------------
+    # Filtro por fecha y exportación a Excel
+    # ------------------------------------------------------------------
+    def _update_date_filter_controls(self) -> None:
+        if self._date_filter_from is None and self._date_filter_to is None:
+            self._date_filter_summary_var.set("Fechas: todas")
+            self._clear_date_filter_button.configure(state="disabled")
+            return
+        start = (
+            self._date_filter_from.strftime("%d/%m/%Y")
+            if self._date_filter_from is not None
+            else "…"
+        )
+        end = (
+            self._date_filter_to.strftime("%d/%m/%Y")
+            if self._date_filter_to is not None
+            else "…"
+        )
+        self._date_filter_summary_var.set(f"Fechas: {start} – {end}")
+        self._clear_date_filter_button.configure(state="normal")
+
+    def _clear_date_filter(self) -> None:
+        if self._date_filter_from is None and self._date_filter_to is None:
+            return
+        self._date_filter_from = None
+        self._date_filter_to = None
+        self._update_date_filter_controls()
+        self.refresh_history()
+        self._set_status("Filtro de fecha quitado.")
+
+    def _on_filter_by_date(self) -> None:
+        selected = self._ask_date_range()
+        if selected is None:
+            return
+        self._date_filter_from, self._date_filter_to = selected
+        self._update_date_filter_controls()
+        self.refresh_history()
+        if self._date_filter_from is None and self._date_filter_to is None:
+            self._set_status("Filtro de fecha quitado.")
+        else:
+            self._set_status(
+                "Historial filtrado por fecha. La exportación a Excel respetará este filtro."
+            )
+
+    def _ask_date_range(self) -> tuple[date | None, date | None] | None:
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Filtrar historial por fecha")
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text=(
+                "Escribe las fechas en formato DD/MM/AAAA. Deja un campo vacío "
+                "para no limitar ese extremo."
+            ),
+            style="Hint.TLabel",
+            wraplength=360,
+            justify="left",
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        from_var = tk.StringVar(
+            value=(
+                self._date_filter_from.strftime("%d/%m/%Y")
+                if self._date_filter_from is not None
+                else ""
+            )
+        )
+        to_var = tk.StringVar(
+            value=(
+                self._date_filter_to.strftime("%d/%m/%Y")
+                if self._date_filter_to is not None
+                else ""
+            )
+        )
+        ttk.Label(body, text="Desde:").grid(row=1, column=0, sticky="w", pady=3)
+        from_entry = ttk.Entry(body, textvariable=from_var, width=16)
+        from_entry.grid(row=1, column=1, sticky="w", padx=(8, 0), pady=3)
+        ttk.Label(body, text="Hasta:").grid(row=2, column=0, sticky="w", pady=3)
+        to_entry = ttk.Entry(body, textvariable=to_var, width=16)
+        to_entry.grid(row=2, column=1, sticky="w", padx=(8, 0), pady=3)
+        outcome: list[tuple[date | None, date | None] | None] = [None]
+
+        def parse_field(text: str, label: str) -> date | None:
+            cleaned = text.strip()
+            if not cleaned:
+                return None
+            try:
+                return datetime.strptime(cleaned, "%d/%m/%Y").date()
+            except ValueError as exc:
+                raise ValueError(
+                    f"La fecha «{label}» no es válida. Usa el formato DD/MM/AAAA."
+                ) from exc
+
+        def apply_filter() -> None:
+            try:
+                start = parse_field(from_var.get(), "Desde")
+                end = parse_field(to_var.get(), "Hasta")
+            except ValueError as exc:
+                messagebox.showerror("Filtrar por fecha", str(exc), parent=dialog)
+                return
+            if start is not None and end is not None and start > end:
+                messagebox.showerror(
+                    "Filtrar por fecha",
+                    "La fecha «Desde» no puede ser posterior a la fecha «Hasta».",
+                    parent=dialog,
+                )
+                return
+            outcome[0] = (start, end)
+            dialog.destroy()
+
+        def clear_filter() -> None:
+            outcome[0] = (None, None)
+            dialog.destroy()
+
+        buttons = ttk.Frame(body)
+        buttons.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        ttk.Button(buttons, text="Aplicar", command=apply_filter).pack(side="left")
+        ttk.Button(buttons, text="Quitar filtro", command=clear_filter).pack(
+            side="left", padx=(6, 0)
+        )
+        ttk.Button(buttons, text="Cancelar", command=dialog.destroy).pack(
+            side="right"
+        )
+        dialog.bind("<Return>", lambda _event: apply_filter())
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.update_idletasks()
+        x = self.root.winfo_rootx() + max(
+            0, (self.root.winfo_width() - dialog.winfo_reqwidth()) // 2
+        )
+        y = self.root.winfo_rooty() + max(
+            0, (self.root.winfo_height() - dialog.winfo_reqheight()) // 2
+        )
+        dialog.geometry(f"+{x}+{y}")
+        from_entry.focus_set()
+        dialog.grab_set()
+        dialog.wait_window()
+        return outcome[0]
+
+    def _on_export_history(self) -> None:
+        self.refresh_history()
+        if self._loaded.cluster.role is NodeRole.MAIN:
+            headers, rows = build_cluster_history_export(self._visible_cluster_views)
+        else:
+            headers, rows = build_local_history_export(self._visible_local_runs)
+        if not rows:
+            messagebox.showinfo(
+                "Exportar historial",
+                "No hay ejecuciones en el historial con los filtros actuales.",
+                parent=self.root,
+            )
+            return
+        default_name = f"custodio-lan-historial-{datetime.now():%Y%m%d-%H%M}.xlsx"
+        selected = filedialog.asksaveasfilename(
+            title="Exportar historial a Excel",
+            defaultextension=".xlsx",
+            initialfile=default_name,
+            filetypes=[("Libro de Excel", "*.xlsx"), ("Todos los archivos", "*.*")],
+            parent=self.root,
+        )
+        if not selected:
+            return
+        path = Path(selected)
+        if not path.suffix:
+            path = path.with_suffix(".xlsx")
+        try:
+            write_history_xlsx(path, headers, rows)
+        except HistoryExportError as exc:
+            logger.exception("No se pudo exportar el historial a Excel")
+            self._set_status("No se pudo exportar el historial a Excel.", error=True)
+            messagebox.showerror(
+                "Exportar historial",
+                f"No se pudo exportar el archivo Excel:\n{exc}",
+                parent=self.root,
+            )
+            return
+        self._set_status(f"Historial exportado a Excel: {path}")
+        messagebox.showinfo(
+            "Exportar historial",
+            f"Historial exportado correctamente:\n{path}",
+            parent=self.root,
+        )
 
     def _on_tab_changed(self, _event: object = None) -> None:
         try:

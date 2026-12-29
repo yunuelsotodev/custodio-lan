@@ -12,6 +12,7 @@ from custodio_lan.slices.history.models import (
     RunType,
     StartReason,
 )
+from custodio_lan.slices.history.export import HistoryExportError, write_history_xlsx
 from custodio_lan.slices.history.service import HistoryService
 from custodio_lan.slices.history.store import JsonlHistoryStore
 
@@ -19,6 +20,7 @@ __all__ = [
     "BaselineReference",
     "FileFailure",
     "HistoryError",
+    "HistoryExportError",
     "HistoryService",
     "JsonlHistoryStore",
     "NotificationStatus",
@@ -28,4 +30,5 @@ __all__ = [
     "RunStatus",
     "RunType",
     "StartReason",
+    "write_history_xlsx",
 ]

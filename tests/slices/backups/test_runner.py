@@ -324,14 +324,18 @@ class BackupRunnerTests(unittest.TestCase):
             def __init__(self) -> None:
                 self._delegate = ExclusiveFileCopier()
 
-            def copy_verified(self, source_path, staging_path, final_path):
+            def copy_verified(
+                self, source_path, staging_path, final_path, *, cancel_check=None
+            ):
                 attempted.append(source_path.name)
                 if source_path.name == "b.txt":
                     raise BackupCopyError(
                         f"No se pudo acceder al archivo de origen {source_path}: "
                         "[Errno 13] Permiso denegado"
                     )
-                return self._delegate.copy_verified(source_path, staging_path, final_path)
+                return self._delegate.copy_verified(
+                    source_path, staging_path, final_path, cancel_check=cancel_check
+                )
 
         failed = self._run(self._runner(PermissionDeniedCopier()))
 
@@ -371,10 +375,14 @@ class BackupRunnerTests(unittest.TestCase):
             def __init__(self) -> None:
                 self._delegate = ExclusiveFileCopier()
 
-            def copy_verified(self, source_path, staging_path, final_path):
+            def copy_verified(
+                self, source_path, staging_path, final_path, *, cancel_check=None
+            ):
                 if source_path.name in ("a.txt", "c.txt"):
                     raise BackupCopyError(f"Acceso denegado: {source_path.name}")
-                return self._delegate.copy_verified(source_path, staging_path, final_path)
+                return self._delegate.copy_verified(
+                    source_path, staging_path, final_path, cancel_check=cancel_check
+                )
 
         failed = self._run(self._runner(TwoFailuresCopier()))
         self.assertEqual(failed.status, RunStatus.FALLO)
@@ -388,6 +396,27 @@ class BackupRunnerTests(unittest.TestCase):
         record = self.history.list_runs()[0]
         self.assertEqual(record.files_failed, 2)
         self.assertEqual(len(record.failed_files), 2)
+
+    def test_cancelled_before_start_records_failure_and_keeps_no_manifest(self) -> None:
+        request = BackupRequest(
+            job=self.job,
+            start_reason=StartReason.MANUAL,
+            reason_detail="Ejecución manual solicitada por el usuario.",
+            scheduled_for=None,
+            cancel_check=lambda: True,
+        )
+        result = self._runner().run(request)
+        self.assertEqual(result.status, RunStatus.FALLO)
+        self.assertEqual(result.error_type, "BackupCancelledError")
+        self.assertIn("detenido por el usuario", result.error_message or "")
+        self.assertEqual(result.files_copied, 0)
+        self.assertIsNone(result.manifest_path)
+        # Se canceló antes de crear la carpeta de la ejecución.
+        self.assertIsNone(result.run_dir)
+        self.assertIsNone(self.history.latest_baseline("respaldo-semanal"))
+        record = self.history.list_runs()[0]
+        self.assertEqual(record.status, RunStatus.FALLO)
+        self.assertEqual(record.error_type, "BackupCancelledError")
 
     def test_run_directory_collision_uses_new_suffix_at_same_timestamp(self) -> None:
         first_failed = self._run(self._runner(FailingCopier("b.txt")))
