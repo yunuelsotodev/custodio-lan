@@ -10,7 +10,7 @@ Estas reglas son obligatorias para todo el código, documentación y decisiones 
 - Los respaldos se copian desde carpetas locales elegidas por el usuario hacia una **carpeta compartida de red (NAS vía SMB/UNC)**. El acceso usa la sesión de Windows por defecto; el usuario puede indicar opcionalmente usuario y contraseña del NAS (si no hay contraseña se deja en blanco), protegidos con DPAPI y usados solo para rutas UNC.
 - Se registra un **histórico de éxitos y fallos**. Ante un fallo se envía un **correo electrónico** al usuario.
 - El tipo de respaldo es **diferencial clásico** (ver sección 3).
-- La app funciona en **clúster de red local**: en la configuración se elige rol **main** o **user** (ver sección 12). El main también hace sus propios respaldos y además centraliza el estado de conexión y el historial de todos los equipos; cada user conserva su historial local y lo sincroniza con el main.
+- La app funciona en **clúster de red local**: en la configuración se elige rol **main** o **user** (ver sección 13). El main también hace sus propios respaldos y además centraliza el estado de conexión y el historial de todos los equipos; cada user conserva su historial local y lo sincroniza con el main.
 - La carpeta de destino se compone de una **ruta base en el NAS** y un **nombre de carpeta de destino** por equipo.
 - El acceso al NAS y la clave del clúster son opcionales/protegidos: la contraseña del NAS se deja en blanco si no existe o si la carpeta ya es accesible desde Windows.
 
@@ -155,7 +155,14 @@ Reglas de dependencia:
 - Mientras el usuario no autorice herramientas de calidad, se usa `unittest` y utilidades de la biblioteca estándar. No se instalan `pytest`, `ruff`, `mypy` ni similares por iniciativa propia.
 - Una tarea se considera terminada solo si las pruebas pasan, la guardia de no-borrado pasa y estas reglas se cumplen.
 
-## 11. Decisiones confirmadas
+## 11. Publicación en GitHub: solo con instrucción explícita
+
+- **Nunca ejecutar `git push`**, ni publicar cambios en GitHub, ni subir artefactos a ningún remoto, hasta que el usuario lo indique explícitamente (por ejemplo: «sube los cambios», «haz push»).
+- La autorización para subir es puntual: un «sube los cambios» anterior no autoriza a subir cambios posteriores. Después de cada instrucción de subida, volver a esperar una nueva instrucción explícita.
+- Se permite trabajar, probar y hacer commits locales para guardar el avance; si no hay instrucción de subida, dejar los cambios en local y avisar al usuario de que quedan pendientes de subir.
+- Esta regla prevalece sobre cualquier rutina o costumbre de subir automáticamente al terminar una tarea.
+
+## 12. Decisiones confirmadas
 
 - **Completos**: solo existe el completo inicial por trabajo; no hay completos periódicos. Única excepción: si el completo inicial desaparece o queda ilegible en el NAS, se genera automáticamente un completo de recuperación como nueva línea base.
 - **Ejecuciones perdidas**: se recuperan en cuanto sea posible y el historial registra la razón de inicio (`programada`, `recuperada_por_omision` o `manual`) con la fecha programada original y el motivo del retraso cuando aplique.
@@ -163,7 +170,7 @@ Reglas de dependencia:
 - **Clúster**: roles main/user; conexión por IP/puerto manual y descubrimiento automático en la LAN (ambos); clave de conexión obligatoria; el main consolida el historial de todos incluido el propio y muestra equipo, usuario de Windows y estado de conexión.
 - **Desinstalación**: opción *Desinstalar custodio-lan* en el menú de bandeja con confirmación; desinstalación completa segura (elimina programa, `.venv`, autoarranque, regla de firewall y accesos directos estándar; conserva `%LOCALAPPDATA%\custodio-lan` y todos los respaldos del NAS). Requiere permisos de administrador para la regla de firewall.
 
-## 12. Clúster LAN main/user
+## 13. Clúster LAN main/user
 
 - **Rol**: la app debe preguntar si el equipo es `main` o `user`. Si no hay rol guardado, al arrancar se abre la pestaña *Conexión*; no se permiten respaldos programados hasta tener una configuración válida con rol.
 - **Main**:
