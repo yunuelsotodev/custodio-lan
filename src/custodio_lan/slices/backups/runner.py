@@ -1,4 +1,4 @@
-"""Ejecutor de un respaldo completo inicial o diferencial clásico."""
+"""Ejecutor de un respaldo completo inicial, completo de recuperación o diferencial clásico."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from custodio_lan.slices.backups.models import (
     MANIFEST_STATUS_COMPLETED,
     STAGING_DIRNAME,
     BackupJobSpec,
-    NetworkAuthenticator,
     BackupRequest,
     FileCopier,
     ManifestEntry,
@@ -94,9 +93,60 @@ class BackupRunner:
         job: BackupJobSpec = request.job
         started_at = to_utc(self._clock.now_utc())
         run_id = _new_run_id(started_at)
-        baseline_ref = self._history.latest_baseline(job.job_id)
-        run_type = RunType.DIFERENCIAL if baseline_ref is not None else RunType.COMPLETO
         source_paths = tuple(str(source.path) for source in job.sources)
+
+        baseline_ref = self._history.latest_baseline(job.job_id)
+        initial_run_type = (
+            RunType.DIFERENCIAL if baseline_ref is not None else RunType.COMPLETO
+        )
+        run_type = initial_run_type
+        baseline_manifest: RunManifest | None = None
+        recovery_detail: str | None = None
+        preflight_error: Exception | None = None
+        network_ready = False
+
+        # Preflight: si existe línea base, autenticar primero (cuando hay
+        # credenciales del NAS) y comprobar que su manifiesto siga disponible.
+        # Si el completo inicial desapareció del NAS, se ejecuta un completo de
+        # recuperación que se convierte en la nueva línea base.
+        if baseline_ref is not None:
+            try:
+                if self._network is not None and job.nas_credentials.has_credentials:
+                    self._network.ensure_access(job.destination_root, job.nas_credentials)
+                    network_ready = True
+                try:
+                    candidate_manifest = load_manifest(Path(baseline_ref.manifest_path))
+                    if (
+                        candidate_manifest.run_type is not RunType.COMPLETO
+                        or candidate_manifest.job_id != job.job_id
+                        or candidate_manifest.status != MANIFEST_STATUS_COMPLETED
+                    ):
+                        raise ManifestError(
+                            "El manifiesto de línea base no es el completo inicial válido del trabajo"
+                        )
+                    baseline_manifest = candidate_manifest
+                except ManifestError as exc:
+                    logger.warning(
+                        "La línea base de %s no está disponible; se hará un completo de "
+                        "recuperación: %s",
+                        job.job_id,
+                        exc,
+                    )
+                    recovery_detail = (
+                        "Completo de recuperación: no se pudo leer el manifiesto del completo "
+                        f"inicial en el NAS ({exc}). Se creará una nueva línea base."
+                    )
+                    baseline_ref = None
+                    baseline_manifest = None
+                    run_type = RunType.COMPLETO
+            except Exception as exc:
+                # Fallo de autenticación/red antes de poder comprobar la línea base.
+                preflight_error = exc
+                run_type = initial_run_type
+
+        reason_detail = request.reason_detail
+        if recovery_detail:
+            reason_detail = f"{request.reason_detail} {recovery_detail}".strip()
 
         self._history.record_started(
             RunStarted(
@@ -105,7 +155,7 @@ class BackupRunner:
                 run_type=run_type,
                 started_at=started_at,
                 start_reason=request.start_reason,
-                reason_detail=request.reason_detail,
+                reason_detail=reason_detail,
                 scheduled_for=request.scheduled_for,
                 destination_root=str(job.destination_root),
                 source_paths=source_paths,
@@ -119,20 +169,14 @@ class BackupRunner:
         bytes_copied = 0
 
         try:
-            if self._network is not None and job.nas_credentials.has_credentials:
+            if preflight_error is not None:
+                raise preflight_error
+            if (
+                not network_ready
+                and self._network is not None
+                and job.nas_credentials.has_credentials
+            ):
                 self._network.ensure_access(job.destination_root, job.nas_credentials)
-
-            baseline_manifest: RunManifest | None = None
-            if baseline_ref is not None:
-                baseline_manifest = load_manifest(Path(baseline_ref.manifest_path))
-                if (
-                    baseline_manifest.run_type is not RunType.COMPLETO
-                    or baseline_manifest.job_id != job.job_id
-                    or baseline_manifest.status != MANIFEST_STATUS_COMPLETED
-                ):
-                    raise ManifestError(
-                        "El manifiesto de línea base no es el completo inicial válido del trabajo"
-                    )
 
             scanned: list[ScannedFile] = []
             skipped_links = 0
@@ -244,7 +288,7 @@ class BackupRunner:
                 run_dir=str(run_dir),
                 manifest_path=str(manifest_path),
                 start_reason=request.start_reason,
-                reason_detail=request.reason_detail,
+                reason_detail=reason_detail,
                 scheduled_for=request.scheduled_for,
                 destination_root=str(job.destination_root),
                 source_paths=source_paths,
@@ -308,7 +352,7 @@ class BackupRunner:
                 run_dir=str(run_dir) if run_dir is not None else None,
                 manifest_path=None,
                 start_reason=request.start_reason,
-                reason_detail=request.reason_detail,
+                reason_detail=reason_detail,
                 scheduled_for=request.scheduled_for,
                 destination_root=str(job.destination_root),
                 source_paths=source_paths,

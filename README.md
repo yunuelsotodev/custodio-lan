@@ -42,7 +42,7 @@ Requirements: Windows 10/11, Python 3.11+ and an Internet connection for the fir
    - Configure SMTP (server, port, security, username, password, sender, recipient). Gmail example: `smtp.gmail.com`, STARTTLS, port `587`, app password.
    - Click **Guardar configuración**.
 4. **Test it:** click **Respaldar ahora**. Check the *Historial* tab; the run should appear as **Completo / Éxito**. On the NAS you will find `<base>\<folder>\YYYYMMDD_HHMMSS_completo\manifest.json` and `data\`.
-5. **Let it run:** keep the app in the tray. Backups run weekly; if the PC was off at the scheduled time, the backup runs on the next start and the history records the reason. Failed runs send an email and stay recorded.
+5. **Let it run:** keep the app in the tray. Backups run weekly; if the PC was off at the scheduled time, the backup runs on the next start and the history records the reason. Failed runs send an email and stay recorded. If the initial full backup (its manifest) is missing from the NAS, the next run automatically creates a new **full recovery backup** and uses it as the new baseline.
 6. **Cluster view (Main):** open *Historial* to see the *Equipos del clúster* panel (computer, Windows user, connection state, last backup) and filter the consolidated history by computer or *Todos los equipos*.
 7. **Exit:** right-click the tray icon → *Salir*. If a backup is running, wait until it finishes.
 

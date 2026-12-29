@@ -48,14 +48,15 @@ Debe existir una prueba automatizada de arquitectura que inspeccione estáticame
 
 - Un trabajo de respaldo cubre una o más carpetas elegidas por el usuario y se dirige a una carpeta destino del NAS compuesta por ruta base + nombre de carpeta de destino (se valida el nombre y se rechazan rutas inseguras o nombres reservados de Windows).
 - El **primer respaldo** de un trabajo es **completo** y se convierte en la **única línea base**.
-- **Solo existe el completo inicial**: no hay completos periódicos ni nuevos completos posteriores. Todos los respaldos siguientes son diferenciales contra esa línea base.
+- **Solo existe el completo inicial**: no hay completos periódicos ni renovaciones programadas. Todos los respaldos siguientes son diferenciales contra esa línea base.
+- **Excepción única — completo de recuperación**: si el manifiesto del completo inicial (o su carpeta) ya no está disponible o es ilegible en el NAS, la siguiente ejecución crea automáticamente un **completo de recuperación** nuevo, sin borrar nada, y lo convierte en la nueva línea base para los siguientes diferenciales. El historial registra el motivo (`Completo de recuperación: ...`). Un completo de recuperación fallido no sustituye la línea base; se reintenta como completo en la siguiente ejecución.
 - Cada **respaldo diferencial** copia todos los archivos **nuevos o modificados desde el completo inicial exitoso** (no desde el diferencial anterior). Los archivos sin cambios no se vuelven a copiar.
 - Los archivos modificados se copian completos en la carpeta de la nueva ejecución. Nunca se modifica ni se sobrescribe una ejecución anterior.
 - Los archivos eliminados en origen **no se eliminan del NAS** ni se propaga ninguna sincronización destructiva.
 - Cada ejecución crea su propia carpeta nueva e inmutable con fecha/hora y tipo (`completo` o `diferencial`). Restaurar = último completo exitoso + último diferencial exitoso.
 - Solo una ejecución **completamente copiada y verificada** se marca como exitosa. Un fallo nunca actualiza la línea base ni los manifiestos de éxito.
 - La verificación de cada archivo copiado (al menos tamaño y huella de integridad) es requisito para marcarlo como exitoso.
-- El completo inicial nunca se borra ni se reemplaza. Si el completo inicial falla, el siguiente intento seguirá siendo completo hasta lograr la línea base; hasta entonces no se ejecutan diferenciales.
+- El completo inicial nunca se borra ni se reemplaza. Si el completo inicial falla, el siguiente intento seguirá siendo completo hasta lograr la línea base; hasta entonces no se ejecutan diferenciales. Si un completo de recuperación falla, tampoco se avanza la línea base y el siguiente intento vuelve a ser completo.
 
 ## 4. Programación, segundo plano y recursos
 
@@ -145,14 +146,14 @@ Reglas de dependencia:
 ## 10. Calidad y pruebas
 
 - Cada slice tiene pruebas unitarias propias; NAS, SMTP, reloj, bandeja y sistema operativo se sustituyen por dobles en memoria.
-- Casos obligatorios: lógica diferencial contra el último completo, un fallo no avanza la línea base, historial append-only, correo ante fallo, cálculo semanal con cambio de horario, colisión de nombres sin sobrescritura, fallo a mitad de copia sin tocar archivos existentes, sincronización de clúster con clave correcta/incorrecta y descubrimiento, y guardia estática de no-borrado.
+- Casos obligatorios: lógica diferencial contra el último completo, un fallo no avanza la línea base, completo de recuperación cuando falta o está corrupto el completo inicial y vuelta a diferenciales contra él, historial append-only, correo ante fallo, cálculo semanal con cambio de horario, colisión de nombres sin sobrescritura, fallo a mitad de copia sin tocar archivos existentes, sincronización de clúster con clave correcta/incorrecta y descubrimiento, y guardia estática de no-borrado.
 - Las pruebas nunca usan el NAS real, correo real ni rutas reales del usuario.
 - Mientras el usuario no autorice herramientas de calidad, se usa `unittest` y utilidades de la biblioteca estándar. No se instalan `pytest`, `ruff`, `mypy` ni similares por iniciativa propia.
 - Una tarea se considera terminada solo si las pruebas pasan, la guardia de no-borrado pasa y estas reglas se cumplen.
 
 ## 11. Decisiones confirmadas
 
-- **Completos**: solo existe el completo inicial por trabajo; no hay completos periódicos ni nuevos completos posteriores.
+- **Completos**: solo existe el completo inicial por trabajo; no hay completos periódicos. Única excepción: si el completo inicial desaparece o queda ilegible en el NAS, se genera automáticamente un completo de recuperación como nueva línea base.
 - **Ejecuciones perdidas**: se recuperan en cuanto sea posible y el historial registra la razón de inicio (`programada`, `recuperada_por_omision` o `manual`) con la fecha programada original y el motivo del retraso cuando aplique.
 - **NAS**: la contraseña del NAS es opcional (en blanco si no existe o no se necesita); el destino se compone de ruta base + nombre de carpeta de destino.
 - **Clúster**: roles main/user; conexión por IP/puerto manual y descubrimiento automático en la LAN (ambos); clave de conexión obligatoria; el main consolida el historial de todos incluido el propio y muestra equipo, usuario de Windows y estado de conexión.

@@ -399,17 +399,151 @@ class BackupRunnerTests(unittest.TestCase):
         self.assertEqual(record.error_type, "NetworkAccessError")
         self.assertIsNone(self.history.latest_baseline("respaldo-semanal"))
 
-    def test_corrupt_baseline_manifest_fails_differential_without_falling_back_to_full(self) -> None:
+    # ------------------------------------------------------------------
+    # Recuperación cuando desaparece o se corrompe el completo inicial
+    # ------------------------------------------------------------------
+    def test_corrupt_baseline_manifest_triggers_recovery_full_and_new_baseline(self) -> None:
         full = self._run(self._runner())
         assert full.manifest_path is not None
         Path(full.manifest_path).write_text("{corrupto", encoding="utf-8")
         self.clock.advance(7 * 24 * 3600)
-        result = self._run(self._runner())
+
+        recovery = self._run(self._runner())
+
+        self.assertTrue(recovery.succeeded)
+        self.assertEqual(recovery.run_type, RunType.COMPLETO)
+        self.assertNotEqual(recovery.run_id, full.run_id)
+        self.assertIn("Completo de recuperación", recovery.reason_detail)
+        self.assertIn("manifiesto del completo inicial", recovery.reason_detail)
+        assert recovery.run_dir is not None and recovery.manifest_path is not None
+        self.assertIn("_completo", Path(recovery.run_dir).name)
+        manifest = load_manifest(Path(recovery.manifest_path))
+        self.assertEqual(manifest.run_type, RunType.COMPLETO)
+        self.assertIsNone(manifest.baseline_run_id)
+        self.assertIsNone(manifest.baseline_manifest_path)
+        self.assertEqual(manifest.summary.copied_files, 3)
+        self.assertEqual(len(manifest.entries), 3)
+
+        # La carpeta antigua y su manifiesto corrupto siguen intactos: nada se borra.
+        self.assertTrue(Path(full.manifest_path).is_file())
+        self.assertEqual(Path(full.manifest_path).read_text(encoding="utf-8"), "{corrupto")
+
+        baseline = self.history.latest_baseline("respaldo-semanal")
+        assert baseline is not None
+        self.assertEqual(baseline.run_id, recovery.run_id)
+        self.assertEqual(baseline.manifest_path, recovery.manifest_path)
+        runs = self.history.list_runs()
+        self.assertEqual(runs[0].run_id, recovery.run_id)
+        self.assertEqual(runs[0].run_type, RunType.COMPLETO)
+        self.assertIn("Completo de recuperación", runs[0].reason_detail)
+
+        # Los siguientes respaldos vuelven a ser diferenciales contra el completo de recuperación.
+        self.clock.advance(7 * 24 * 3600)
+        self._write(self.source_docs / "a.txt", "contenido A v4", BASE_MTIME + 3_000_000_000)
+        third = self._run(self._runner())
+        self.assertTrue(third.succeeded)
+        self.assertEqual(third.run_type, RunType.DIFERENCIAL)
+        self.assertEqual(third.files_copied, 1)
+        self.assertEqual(third.files_unchanged, 2)
+        assert third.manifest_path is not None
+        third_manifest = load_manifest(Path(third.manifest_path))
+        self.assertEqual(third_manifest.baseline_run_id, recovery.run_id)
+        self.assertEqual(third_manifest.baseline_manifest_path, recovery.manifest_path)
+
+    def test_missing_initial_full_manifest_triggers_recovery_full(self) -> None:
+        full = self._run(self._runner())
+        assert full.manifest_path is not None and full.run_dir is not None
+        manifest_path = Path(full.manifest_path)
+        manifest_path.unlink()  # simula que alguien borró el manifiesto en el NAS
+        self.clock.advance(3600)
+
+        recovery = self._run(self._runner())
+
+        self.assertTrue(recovery.succeeded)
+        self.assertEqual(recovery.run_type, RunType.COMPLETO)
+        self.assertIn("Completo de recuperación", recovery.reason_detail)
+        assert recovery.run_dir is not None and recovery.manifest_path is not None
+        assert full.run_dir is not None
+        self.assertNotEqual(Path(recovery.run_dir), Path(full.run_dir))
+        self.assertTrue(Path(full.run_dir).is_dir())  # carpeta antigua intacta
+        self.assertEqual(
+            (Path(full.run_dir) / "data/Documentos__src-docs/a.txt").read_text(encoding="utf-8"),
+            "contenido A v1",
+        )
+        baseline = self.history.latest_baseline("respaldo-semanal")
+        assert baseline is not None
+        self.assertEqual(baseline.run_id, recovery.run_id)
+        self.assertTrue(Path(recovery.manifest_path).is_file())
+
+    def test_deleted_whole_initial_full_folder_triggers_recovery_full(self) -> None:
+        full = self._run(self._runner())
+        assert full.run_dir is not None and full.manifest_path is not None
+        # El usuario borra toda la carpeta del completo inicial fuera de la app.
+        import shutil
+
+        shutil.rmtree(full.run_dir)
+        self.clock.advance(3600)
+
+        recovery = self._run(self._runner())
+
+        self.assertTrue(recovery.succeeded)
+        self.assertEqual(recovery.run_type, RunType.COMPLETO)
+        self.assertEqual(recovery.files_copied, 3)
+        self.assertIn("Completo de recuperación", recovery.reason_detail)
+        baseline = self.history.latest_baseline("respaldo-semanal")
+        assert baseline is not None
+        self.assertEqual(baseline.run_id, recovery.run_id)
+
+    def test_failed_recovery_full_does_not_replace_baseline(self) -> None:
+        full = self._run(self._runner())
+        assert full.manifest_path is not None
+        Path(full.manifest_path).write_text("{corrupto", encoding="utf-8")
+        self.clock.advance(3600)
+
+        failed = self._run(self._runner(FailingCopier("b.txt")))
+        self.assertFalse(failed.succeeded)
+        self.assertEqual(failed.run_type, RunType.COMPLETO)
+        self.assertIn("Completo de recuperación", failed.reason_detail)
+        self.assertEqual(failed.error_type, "BackupCopyError")
+        # La línea base registrada sigue siendo el completo antiguo (sin manifiesto válido)
+        # hasta que un completo de recuperación termine con éxito.
+        baseline = self.history.latest_baseline("respaldo-semanal")
+        assert baseline is not None
+        self.assertEqual(baseline.run_id, full.run_id)
+
+        self.clock.advance(3600)
+        recovery = self._run(self._runner())
+        self.assertTrue(recovery.succeeded)
+        self.assertEqual(recovery.run_type, RunType.COMPLETO)
+        baseline_after = self.history.latest_baseline("respaldo-semanal")
+        assert baseline_after is not None
+        self.assertEqual(baseline_after.run_id, recovery.run_id)
+
+    def test_auth_failure_with_existing_baseline_is_recorded_as_failed_differential(self) -> None:
+        full = self._run(self._runner())
+        self.clock.advance(3600)
+
+        class FailingAuthenticator:
+            def ensure_access(self, destination: Path, credentials: NasCredentials) -> None:
+                raise NetworkAccessError("No se pudo autenticar en el NAS: acceso denegado")
+
+        job = BackupJobSpec(
+            job_id=self.job.job_id,
+            sources=self.job.sources,
+            destination_root=self.job.destination_root,
+            nas_credentials=NasCredentials("usuario-nas", "clave-mala"),
+        )
+        runner = BackupRunner(
+            self.history, self.clock, ExclusiveFileCopier(), network=FailingAuthenticator()
+        )
+        result = runner.run(BackupRequest(job=job, start_reason=StartReason.MANUAL, reason_detail="prueba"))
         self.assertFalse(result.succeeded)
         self.assertEqual(result.run_type, RunType.DIFERENCIAL)
-        self.assertEqual(result.error_type, "ManifestError")
-        runs = self.history.list_runs()
-        self.assertEqual([run.status for run in runs], [RunStatus.FALLO, RunStatus.EXITO])
+        self.assertEqual(result.error_type, "NetworkAccessError")
+        self.assertNotIn("Completo de recuperación", result.reason_detail)
+        record = self.history.list_runs()[0]
+        self.assertEqual(record.status, RunStatus.FALLO)
+        self.assertEqual(record.run_type, RunType.DIFERENCIAL)
         baseline = self.history.latest_baseline("respaldo-semanal")
         assert baseline is not None
         self.assertEqual(baseline.run_id, full.run_id)
