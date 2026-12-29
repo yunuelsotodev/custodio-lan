@@ -30,6 +30,8 @@ def _info(
     pending: int = 2,
     commits: tuple[str, ...] = ("def5678 Add feature", "abc1234 Previous"),
     deps: bool = False,
+    local_changes: bool = False,
+    dirty: bool = False,
 ) -> UpdateInfo:
     return UpdateInfo(
         update_available=available,
@@ -40,6 +42,8 @@ def _info(
         branch="main",
         upstream="origin/main",
         dependencies_changed=deps,
+        local_changes=local_changes,
+        working_tree_dirty=dirty,
     )
 
 
@@ -212,6 +216,55 @@ class TrayUpdateFlowTests(unittest.TestCase):
         self.assertFalse(busy)
         self.assertIn("al día", message)
         self.assertIn("9999999", message)
+
+    def test_local_changes_are_detected_and_can_restart_app_to_sync(self) -> None:
+        app, service, window, dispatcher = self._make_app()
+        service.info = _info(
+            available=True,
+            current="5882208",
+            latest="5882208",
+            pending=0,
+            commits=(),
+            local_changes=True,
+            dirty=True,
+        )
+        app._start_update_check(manual=False)
+        dispatcher.wait_and_drain()
+        message, available, busy = window.states[-1]
+        self.assertTrue(available)
+        self.assertFalse(busy)
+        self.assertIn("cambios locales en el código", message)
+        self.assertIn("Actualizar ahora", message)
+        self.assertEqual(len(app.test_notifications), 1)  # type: ignore[attr-defined]
+        self.assertIn("cambios locales", app.test_notifications[0])  # type: ignore[attr-defined]
+
+        service.result = UpdateResult(
+            updated=True,
+            previous_revision="5882208",
+            new_revision="5882208",
+            dependencies_changed=False,
+            local_changes=True,
+        )
+        app._request_apply_update()
+        self.assertEqual(len(window.confirmations), 1)
+        confirmation = window.confirmations[0][1]
+        self.assertIn("cambios locales", confirmation)
+        self.assertIn("sin ejecutar git pull", confirmation)
+        self.assertIn("No hay commits nuevos en origin", confirmation)
+        dispatcher.wait_and_drain()
+        self.assertTrue(app.restart_requested)
+        self.assertEqual(app.test_shutdown_calls, 1)  # type: ignore[attr-defined]
+        self.assertIn("Cambios locales cargados", window.infos[-1][1])
+
+    def test_local_changes_plus_remote_changes_offer_sync(self) -> None:
+        app, service, window, dispatcher = self._make_app()
+        service.info = _info(local_changes=True, dirty=True)
+        app._start_update_check(manual=True)
+        dispatcher.wait_and_drain()
+        message, available, _busy = window.states[-1]
+        self.assertTrue(available)
+        self.assertIn("cambios locales en el código", message)
+        self.assertIn("en origin", message)
 
     def test_check_errors_are_quiet_in_background_and_warn_when_manual(self) -> None:
         app, service, window, dispatcher = self._make_app()

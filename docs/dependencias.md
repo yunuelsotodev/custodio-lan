@@ -28,7 +28,7 @@ No son paquetes de Python del proyecto, sino el intérprete oficial de Python qu
 - `http.server`, `urllib.request`, `socket`, `hmac`, `secrets`: servidor HTTP y descubrimiento UDP del clúster main/user.
 - `mpr.dll` vía `ctypes`: conexión SMB temporal opcional con credenciales del NAS (`WNetAddConnection2W`, solo Windows).
 - `subprocess` (solo en `slices/settings/adapters/keychain.py`, `slices/uninstall/api.py` y `slices/updater/api.py`, siempre con lista de argumentos y `shell=False`): Llavero de macOS, lanzamiento del desinstalador temporal y actualización desde el repositorio Git.
-- **Git** (comando externo opcional del sistema, no es un paquete de Python): lo usa `slices/updater/api.py` para consultar cambios (`git fetch`), comprobar el árbol limpio (`git status --porcelain`), leer revisiones y aplicar `git pull --ff-only origin <rama>`. Solo se ejecuta cuando el usuario pulsa *Buscar actualizaciones* o confirma *Actualizar ahora*; nunca instala dependencias ni usa `reset --hard`, `clean` o `stash`.
+- **Git** (comando externo opcional del sistema, no es un paquete de Python): lo usa `slices/updater/api.py` para consultar cambios (`git fetch`), comprobar el estado y los cambios locales (`git status --porcelain`, `git diff --binary HEAD`), leer revisiones y aplicar `git pull --ff-only origin <rama>`. La consulta del remoto se hace al arrancar y periódicamente; el resto solo cuando el usuario pulsa *Buscar actualizaciones*, confirma *Actualizar ahora* o la app registra su estado inicial. Nunca instala dependencias ni usa `reset --hard`, `clean` o `stash`.
 - `unittest`: pruebas.
 - `hashlib`, `os`, `pathlib`, `json`, `logging`, `threading`, `queue`: resto de la lógica. No se usa `shutil` en código de producción.
 

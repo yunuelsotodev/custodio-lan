@@ -154,6 +154,75 @@ class UpdateServiceGitTests(unittest.TestCase):
         self.assertIn("--ff-only", args)
         self.assertEqual(args[-2:], ["origin", "main"])
 
+    def test_local_change_after_startup_is_detected_and_restarts_without_pull(self) -> None:
+        self.service.capture_running_state()
+        (self.work / "README.md").write_text("# cambio local", encoding="utf-8")
+        info = self.service.check_for_updates()
+        self.assertTrue(info.update_available)
+        self.assertTrue(info.local_changes)
+        self.assertTrue(info.working_tree_dirty)
+        self.assertEqual(info.pending_count, 0)
+        self.assertEqual(info.commits, ())
+
+        result = self.service.apply_update()
+        self.assertTrue(result.updated)
+        self.assertTrue(result.local_changes)
+        self.assertFalse(result.dependencies_changed)
+        self.assertEqual(result.previous_revision, result.new_revision)
+        # No se ejecutó git pull ni se sobrescribió el cambio local.
+        self.assertEqual((self.work / "README.md").read_text(encoding="utf-8"), "# cambio local")
+
+        after = self.service.check_for_updates()
+        self.assertFalse(after.update_available)
+        self.assertFalse(after.local_changes)
+        self.assertTrue(after.working_tree_dirty)
+
+    def test_local_change_plus_remote_changes_blocks_update_without_overwriting(self) -> None:
+        self.service.capture_running_state()
+        (self.work / "README.md").write_text("# cambio local", encoding="utf-8")
+        self._publish({"README.md": "# remoto"}, "Remote change")
+
+        info = self.service.check_for_updates()
+        self.assertTrue(info.update_available)
+        self.assertTrue(info.local_changes)
+        self.assertEqual(info.pending_count, 1)
+        self.assertTrue(info.working_tree_dirty)
+
+        with self.assertRaises(UpdateError) as context:
+            self.service.apply_update()
+        self.assertIn("cambios locales", str(context.exception))
+        self.assertIn("origin", str(context.exception))
+        self.assertEqual((self.work / "README.md").read_text(encoding="utf-8"), "# cambio local")
+
+    def test_local_commit_after_startup_triggers_restart_sync(self) -> None:
+        self.service.capture_running_state()
+        (self.work / "local.txt").write_text("local", encoding="utf-8")
+        _run_git(self.base, self.work, "add", "-A")
+        _run_git(self.base, self.work, "commit", "-m", "Local commit")
+        local_head = _run_git(self.base, self.work, "rev-parse", "--short=7", "HEAD")
+
+        info = self.service.check_for_updates()
+        self.assertTrue(info.update_available)
+        self.assertTrue(info.local_changes)
+        self.assertFalse(info.working_tree_dirty)
+        self.assertEqual(info.pending_count, 0)
+
+        result = self.service.apply_update()
+        self.assertTrue(result.updated)
+        self.assertTrue(result.local_changes)
+        self.assertEqual(result.previous_revision, local_head)
+        self.assertEqual(result.new_revision, local_head)
+        self.assertTrue((self.work / "local.txt").is_file())
+        self.assertFalse(self.service.check_for_updates().update_available)
+
+    def test_dirty_tree_present_at_startup_is_not_a_new_local_change(self) -> None:
+        (self.work / "local.txt").write_text("previo", encoding="utf-8")
+        self.service.capture_running_state()
+        info = self.service.check_for_updates()
+        self.assertFalse(info.update_available)
+        self.assertFalse(info.local_changes)
+        self.assertTrue(info.working_tree_dirty)
+
     def test_apply_refuses_dirty_working_tree_and_keeps_revision(self) -> None:
         self._publish({"README.md": "# v2"}, "Update docs")
         before = _run_git(self.base, self.work, "rev-parse", "HEAD")

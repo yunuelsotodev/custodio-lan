@@ -248,6 +248,12 @@ def _run_application(data_dir: Path) -> tuple[int, bool]:
 
     from custodio_lan.slices.tray.api import TrayApplication
 
+    update_service = UpdateService(_project_root())
+    try:
+        update_service.capture_running_state()
+    except UpdateError:
+        logger.exception("No se pudo registrar el estado inicial del código para actualizar")
+
     application = TrayApplication(
         settings_service=settings_service,
         history_service=history_service,
@@ -258,7 +264,7 @@ def _run_application(data_dir: Path) -> tuple[int, bool]:
         autostart=autostart,
         autostart_command=autostart_command,
         first_run=first_run,
-        update_service=UpdateService(_project_root()),
+        update_service=update_service,
     )
     cluster_service.start()
     coordinator.start()

@@ -275,19 +275,44 @@ class TrayApplication:
             return
         self._latest_update = info
         if info.update_available:
-            subject = f" — {info.commits[0]}" if info.commits else ""
-            self._window.set_update_state(
-                f"Actualización disponible: {info.pending_count} cambio(s) nuevo(s) "
-                f"({info.current_revision} → {info.latest_revision}){subject}.",
-                available=True,
-                busy=False,
-            )
-            if self._notified_update_revision != info.latest_revision:
-                self._notified_update_revision = info.latest_revision
-                self._notify(
+            if info.local_changes and info.pending_count > 0:
+                state_text = (
+                    f"Hay {info.pending_count} cambio(s) nuevo(s) en origin y cambios "
+                    "locales en el código sin aplicar. Pulsa «Actualizar ahora» para "
+                    "sincronizar la aplicación."
+                )
+                notification = (
+                    f"Hay una actualización disponible ({info.pending_count} cambios) y "
+                    "cambios locales en el código. Abre la configuración para actualizar."
+                )
+            elif info.local_changes:
+                state_text = (
+                    "Hay cambios locales en el código sin aplicar en la aplicación en "
+                    "ejecución. Pulsa «Actualizar ahora» para reiniciar la app y cargar "
+                    "la versión actual."
+                )
+                notification = (
+                    "Hay cambios locales en el código. Abre la configuración para reiniciar "
+                    "la aplicación y cargarlos."
+                )
+            else:
+                subject = f" — {info.commits[0]}" if info.commits else ""
+                state_text = (
+                    f"Actualización disponible: {info.pending_count} cambio(s) nuevo(s) "
+                    f"({info.current_revision} → {info.latest_revision}){subject}."
+                )
+                notification = (
                     f"Hay una actualización disponible ({info.pending_count} cambios). "
                     "Abre la configuración para actualizarla."
                 )
+            self._window.set_update_state(state_text, available=True, busy=False)
+            notification_key = (
+                f"{info.latest_revision}|{info.current_revision}|"
+                f"{'local' if info.local_changes else 'remote'}"
+            )
+            if self._notified_update_revision != notification_key:
+                self._notified_update_revision = notification_key
+                self._notify(notification)
             return
         self._notified_update_revision = None
         self._window.set_update_state(
@@ -333,7 +358,31 @@ class TrayApplication:
             if sys.platform == "darwin"
             else "custodio-lan.cmd"
         )
-        commits_text = "\n".join(f"• {commit}" for commit in info.commits) or "• (sin detalle)"
+        if info.pending_count > 0:
+            commits_text = (
+                "\n".join(f"• {commit}" for commit in info.commits) or "• (sin detalle)"
+            )
+            changes_block = (
+                "Se aplicarán estos cambios nuevos del repositorio:\n\n"
+                f"{commits_text}\n\n"
+                f"Versión actual: {info.current_revision}\n"
+                f"Versión nueva: {info.latest_revision}"
+            )
+        else:
+            changes_block = (
+                "No hay commits nuevos en origin.\n\n"
+                f"Versión en disco: {info.current_revision}"
+            )
+        if info.local_changes and info.pending_count == 0:
+            changes_block += (
+                "\n\nSe detectaron cambios locales en el código: la aplicación se "
+                "reiniciará para cargar la versión actual sin ejecutar git pull."
+            )
+        elif info.local_changes:
+            changes_block += (
+                "\n\nTambién se detectaron cambios locales en el código; la aplicación "
+                "se reiniciará para cargarlos."
+            )
         if info.dependencies_changed:
             dependency_note = (
                 "Esta actualización modifica dependencias o instaladores. La aplicación "
@@ -344,10 +393,7 @@ class TrayApplication:
                 "La aplicación se reiniciará automáticamente al terminar para usar la nueva versión."
             )
         message = (
-            "Se aplicarán estos cambios nuevos del repositorio:\n\n"
-            f"{commits_text}\n\n"
-            f"Versión actual: {info.current_revision}\n"
-            f"Versión nueva: {info.latest_revision}\n\n"
+            f"{changes_block}\n\n"
             f"{dependency_note}\n\n"
             "No se modificarán la configuración, el historial, los logs ni los "
             "respaldos del NAS."
@@ -426,6 +472,9 @@ class TrayApplication:
             available=False,
             busy=True,
         )
+        local_only = (
+            result.local_changes and result.previous_revision == result.new_revision
+        )
         if result.dependencies_changed:
             installer = (
                 "custodio-lan-installer.command"
@@ -438,6 +487,12 @@ class TrayApplication:
                 "Esta actualización modificó dependencias o instaladores.\n\n"
                 f"Si la aplicación no arranca o falla algo, vuelve a ejecutar {installer}. "
                 "La aplicación se reiniciará ahora para usar la nueva versión.",
+            )
+        elif local_only:
+            self._window.show_info(
+                "Actualizar aplicación",
+                "Cambios locales cargados. La aplicación se reiniciará ahora para usar "
+                "el código actual.",
             )
         else:
             self._window.show_info(
