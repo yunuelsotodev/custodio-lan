@@ -28,10 +28,25 @@ from custodio_lan.slices.history.api import RunRecord
 
 logger = logging.getLogger(__name__)
 MAX_HISTORY_RUNS = 5000
+MAX_ALIAS_LENGTH = 60
 
 
 class ClusterPayloadError(ValueError):
     """Petición de red inválida o no autorizada."""
+
+
+def normalize_client_alias(alias: Any) -> str:
+    """Valida y normaliza un apodo; vacío significa usar el nombre real."""
+    if not isinstance(alias, str):
+        raise ClusterPayloadError("El apodo debe ser texto")
+    cleaned = alias.strip()
+    if len(cleaned) > MAX_ALIAS_LENGTH:
+        raise ClusterPayloadError(
+            f"El apodo no puede superar {MAX_ALIAS_LENGTH} caracteres"
+        )
+    if any(ord(character) < 32 or ord(character) == 127 for character in cleaned):
+        raise ClusterPayloadError("El apodo contiene caracteres no permitidos")
+    return cleaned
 
 
 def _require_text(value: Any, field: str, max_length: int = 128) -> str:
@@ -69,6 +84,7 @@ class ClusterMainState:
         self._clock = clock
         self._lock = threading.RLock()
         self._clients: dict[str, _ClientEntry] = {}
+        self._aliases: dict[str, str] = {}
         self._remote_runs: dict[tuple[str, str], RunRecord] = {}
         self._remote_fingerprints: dict[tuple[str, str], str] = {}
         self._load_events()
@@ -124,6 +140,16 @@ class ClusterMainState:
                     if entry is not None:
                         entry.online = False
                         entry.last_seen_at = last_seen
+                elif kind == "client_alias":
+                    node_id = _require_text(event.get("node_id"), "node_id", 64)
+                    alias_raw = event.get("alias")
+                    if alias_raw is None:
+                        alias_raw = ""
+                    cleaned = normalize_client_alias(alias_raw)
+                    if cleaned:
+                        self._aliases[node_id] = cleaned
+                    else:
+                        self._aliases.pop(node_id, None)
                 elif kind == "remote_run":
                     node_id = _require_text(event.get("node_id"), "node_id", 64)
                     record = run_from_dict(event.get("run"))
@@ -338,6 +364,7 @@ class ClusterMainState:
                     running=self_running,
                     last_seen_at=now,
                     last_ip=None,
+                    alias=self._aliases.get(self._config.node_id),
                 )
             ]
             entries = sorted(
@@ -355,9 +382,48 @@ class ClusterMainState:
                         running=entry.running,
                         last_seen_at=entry.last_seen_at,
                         last_ip=entry.last_ip,
+                        alias=self._aliases.get(entry.node_id),
                     )
                 )
             return views
+
+    def set_alias(self, node_id: str, alias: str) -> str:
+        """Asigna, cambia o quita (alias vacío) el apodo de un equipo del main.
+
+        Cada cambio se añade al log append-only como evento `client_alias`; los
+        eventos anteriores nunca se modifican ni se eliminan.
+        """
+        if not isinstance(node_id, str) or not node_id.strip():
+            raise ClusterPayloadError("Equipo inválido para el apodo")
+        cleaned = normalize_client_alias(alias)
+        now = self._clock.now_utc()
+        with self._lock:
+            if node_id != self._config.node_id and node_id not in self._clients:
+                raise ClusterPayloadError(f"Equipo desconocido: {node_id}")
+            current = self._aliases.get(node_id, "")
+            if cleaned == current:
+                return cleaned
+            self._store.append(
+                {
+                    "event": "client_alias",
+                    "node_id": node_id,
+                    "alias": cleaned,
+                    "at": to_iso(now),
+                }
+            )
+            if cleaned:
+                self._aliases[node_id] = cleaned
+            else:
+                self._aliases.pop(node_id, None)
+            return cleaned
+
+    def alias_for(self, node_id: str) -> str | None:
+        with self._lock:
+            return self._aliases.get(node_id)
+
+    def list_aliases(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._aliases)
 
     def remote_runs(self) -> list[tuple[str, RunRecord]]:
         with self._lock:

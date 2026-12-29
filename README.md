@@ -36,6 +36,7 @@ Requirements: Windows 10/11 (64-bit) or macOS 12+ (Intel or Apple Silicon), an I
 - Secrets (SMTP, NAS, cluster key) are protected with **DPAPI** on Windows and the **macOS Keychain** on macOS.
 - A Main node listens on TCP port `8765` (configurable) and UDP port `8766` for LAN auto-discovery.
 - **NAS on macOS:** mount the SMB share first in Finder (*Go → Connect to Server…*, `smb://server/share`), then use a base path such as `/Volumes/Share/Backups`. The optional NAS username/password fields are only shown on Windows.
+- **Updates:** if the app folder is a Git clone and Git is installed, the app checks the remote repository at startup and every 6 hours (also via *Buscar actualizaciones*). When new commits exist, the menu-bar/tray notification and the top bar of the configuration window show it and enable **Actualizar ahora**. Updating requires a clean working tree, runs `git pull --ff-only origin <branch>` to download the changes and then restarts the app with the new version. If the update changed `pyproject.toml` or the installers, the app warns that you may need to run the installer again; it never installs dependencies by itself. Configuration, history, logs and NAS backups are never touched.
 
 ## How to use it
 
@@ -51,10 +52,11 @@ Requirements: Windows 10/11 (64-bit) or macOS 12+ (Intel or Apple Silicon), an I
    - Click **Guardar configuración**.
 4. **Test it:** click **Respaldar ahora**. Check the *Historial* tab; the run should appear as **Completo / Éxito**. On the NAS you will find `<base>/<folder>/YYYYMMDD_HHMMSS_completo/manifest.json` and `data/`.
 5. **Let it run:** keep the app running. Backups run weekly; if the computer was off or asleep at the scheduled time, the backup runs on the next start and the history records the reason. Failed runs send an email and stay recorded. If the initial full backup (its manifest) is missing from the NAS, the next run automatically creates a new **full recovery backup** and uses it as the new baseline.
-6. **History and cluster view:** open *Historial*; on a Main node it also shows the *Equipos del clúster* panel (computer, user, connection state, last backup) and lets you filter the consolidated history by computer or *Todos los equipos*. Select any run and click **Copiar detalle** to copy its full details to the clipboard.
-7. **Exit:** click the tray/menu-bar icon and choose *Salir*. If a backup is running, wait until it finishes.
+6. **History and cluster view:** open *Historial*; on a Main node it also shows the *Equipos del clúster* panel (alias, computer, user, connection state, last backup) and lets you filter the consolidated history by computer or *Todos los equipos*. Select a computer and click **Editar apodo…** (or double-click it) to give it a friendly alias; leave it empty to restore the real computer name. Aliases are stored in the append-only cluster history and used in the filter and consolidated history. Select any run and click **Copiar detalle** to copy its full details to the clipboard.
+7. **Update the app:** check the bar at the top of the window. If a new version is available, click **Actualizar ahora** and confirm; the app pulls the changes from `origin` and restarts with the new version. If the update warns that it changed dependencies or installers, run the installer again if the app does not start or something fails.
+8. **Exit:** click the tray/menu-bar icon and choose *Salir*. If a backup is running, wait until it finishes.
 
-The tray/menu-bar menu also offers *Ver historial*, *Ejecutar respaldo ahora* and *Desinstalar custodio-lan*.
+The tray/menu-bar menu also offers *Ver historial*, *Ejecutar respaldo ahora*, *Buscar actualizaciones* and *Desinstalar custodio-lan*.
 
 ## Uninstall
 

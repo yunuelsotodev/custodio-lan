@@ -133,16 +133,17 @@ class ClusterPresentationTests(unittest.TestCase):
         online = self._client()
         self.assertEqual(format_client_status(online), "En línea")
         row = format_client_row(online, _run())
-        self.assertEqual(row[0], "PC-MARIA")
-        self.assertEqual(row[1], "maria")
-        self.assertEqual(row[2], "En línea")
-        self.assertIn("Éxito", row[4])
+        self.assertEqual(row[0], "—")
+        self.assertEqual(row[1], "PC-MARIA")
+        self.assertEqual(row[2], "maria")
+        self.assertEqual(row[3], "En línea")
+        self.assertIn("Éxito", row[5])
 
         offline = self._client(online=False, last_seen_at=None)
         self.assertEqual(format_client_status(offline), "Sin conexión")
         row_offline = format_client_row(offline, None)
-        self.assertEqual(row_offline[3], "—")
-        self.assertEqual(row_offline[4], "Sin respaldos")
+        self.assertEqual(row_offline[4], "—")
+        self.assertEqual(row_offline[5], "Sin respaldos")
 
         main_self = self._client(
             node_id="main-1",
@@ -152,10 +153,17 @@ class ClusterPresentationTests(unittest.TestCase):
             running=True,
         )
         self.assertEqual(format_client_status(main_self), "En línea (main) · respaldo en curso")
-        self.assertEqual(format_client_row(main_self, None)[0], "PC-MAIN (main)")
+        self.assertEqual(format_client_row(main_self, None)[1], "PC-MAIN (main)")
 
         busy_client = self._client(running=True)
         self.assertEqual(format_client_status(busy_client), "Respaldo en curso")
+
+    def test_client_row_shows_alias_separately_from_real_computer_name(self) -> None:
+        aliased = self._client(alias="Casa de María")
+        row = format_client_row(aliased, _run())
+        self.assertEqual(row[0], "Casa de María")
+        self.assertEqual(row[1], "PC-MARIA")
+        self.assertEqual(row[2], "maria")
 
     def test_cluster_history_row_and_detail_include_team(self) -> None:
         view = ClusterRunView(
@@ -170,8 +178,24 @@ class ClusterPresentationTests(unittest.TestCase):
         self.assertEqual(row[1], format_history_row(view.run)[0])
         detail = format_cluster_run_detail(view)
         self.assertIn("Equipo: PC-MAIN (main / este equipo)", detail)
+        self.assertIn("Apodo: Sin apodo", detail)
         self.assertIn("Usuario de la computadora: admin", detail)
         self.assertIn("Tipo: Diferencial", detail)
+
+    def test_cluster_history_alias_is_used_as_display_name(self) -> None:
+        view = ClusterRunView(
+            node_id="user-1",
+            computer_name="PC-MARIA",
+            username="maria",
+            is_self=False,
+            run=_run(),
+            alias="Casa de María",
+        )
+        row = format_cluster_history_row(view)
+        self.assertEqual(row[0], "Casa de María (maria)")
+        detail = format_cluster_run_detail(view)
+        self.assertIn("Equipo: PC-MARIA", detail)
+        self.assertIn("Apodo: Casa de María", detail)
 
 
 if __name__ == "__main__":

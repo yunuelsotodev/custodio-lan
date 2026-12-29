@@ -10,7 +10,8 @@ Estas reglas son obligatorias para todo el código, documentación y decisiones 
 - Los respaldos se copian desde carpetas locales elegidas por el usuario hacia una **carpeta compartida de red (NAS vía SMB/UNC)**. El acceso usa la sesión de Windows por defecto; el usuario puede indicar opcionalmente usuario y contraseña del NAS (si no hay contraseña se deja en blanco), protegidos con DPAPI y usados solo para rutas UNC.
 - Se registra un **histórico de éxitos y fallos**. Ante un fallo se envía un **correo electrónico** al usuario.
 - El tipo de respaldo es **diferencial clásico** (ver sección 3).
-- La app funciona en **clúster de red local**: en la configuración se elige rol **main** o **user** (ver sección 13). El main también hace sus propios respaldos y además centraliza el estado de conexión y el historial de todos los equipos; cada user conserva su historial local y lo sincroniza con el main.
+- La app funciona en **clúster de red local**: en la configuración se elige rol **main** o **user** (ver sección 13). El main también hace sus propios respaldos y además centraliza el estado de conexión y el historial de todos los equipos; cada user conserva su historial local y lo sincroniza con el main. El main puede asignar **apodos** a los equipos (persistidos como eventos append-only en su historial de clúster).
+- La app puede **actualizarse desde su repositorio Git** cuando el usuario lo confirma (ver sección 14): comprueba cambios nuevos al arrancar y cada 6 horas, muestra el aviso y aplica `git pull --ff-only origin <rama>` con árbol limpio; nunca instala dependencias.
 - La carpeta de destino se compone de una **ruta base en el NAS** y un **nombre de carpeta de destino** por equipo.
 - El acceso al NAS y la clave del clúster son opcionales/protegidos: la contraseña del NAS se deja en blanco si no existe o si la carpeta ya es accesible desde Windows.
 
@@ -43,6 +44,8 @@ La prohibición es absoluta para el código de producción y para cualquier scri
 **Desinstalador (autorizado explícitamente por el usuario):** la acción *Desinstalar custodio-lan* del menú de bandeja/barra de menús, tras confirmación del usuario, puede eliminar únicamente los componentes instalados de la aplicación: la carpeta del programa (código, lanzadores, documentación, `.venv` y `.python-runtime` si existe), los accesos directos estándar con nombre `custodio-lan.lnk`, el valor de autoarranque propio (`custodio-lan`), el LaunchAgent propio de macOS (`com.custodiolan.app.plist`) y la regla de firewall propia (`custodio-lan`). La eliminación vive exclusivamente en los scripts externos `custodio-lan-uninstall.cmd` (Windows) y `custodio-lan-uninstall.command` (macOS); el código Python de `src/` sigue sin operaciones de borrado (el slice `uninstall` solo copia el script a TEMP y lo lanza). Los desinstaladores **nunca** eliminan la configuración, el historial, los logs (`%LOCALAPPDATA%\custodio-lan` en Windows o `~/Library/Application Support/custodio-lan` en macOS), los respaldos del NAS ni datos del usuario.
 
 **Integración propia de macOS:** el adaptador de inicio automático (`slices/autostart/api.py::MacAutostart`) es el único código Python autorizado para escribir o retirar su propio LaunchAgent `~/Library/LaunchAgents/com.custodiolan.app.plist`; nunca toca otros LaunchAgents ni archivos del usuario. El archivo de bloqueo de instancia única (`instance.lock`) es append-only y nunca se borra.
+
+**Actualizador de la app (autorizado explícitamente por el usuario):** el slice `updater` puede consultar el remoto automáticamente (`git fetch`, solo lectura) al arrancar y cada 6 horas, y actualizar el **código del programa** desde su propio repositorio Git (`git status`, `git rev-parse`, `git rev-list`, `git log`, `git diff` y `git pull --ff-only origin <rama>`) solo tras confirmación del usuario en la interfaz. Se exige un árbol de trabajo limpio; nunca se usa `reset --hard`, `clean`, `stash` ni se borran archivos, y jamás se tocan la configuración, el historial, los logs o los respaldos del NAS. El actualizador **no instala ni actualiza dependencias**: si cambian `pyproject.toml` o los instaladores, avisa de que puede haber que volver a ejecutar el instalador. Esta es la única excepción autorizada a "no descargar ni ejecutar código en tiempo de ejecución" y se limita al repositorio Git propio de la app.
 
 ### Verificación obligatoria
 
@@ -101,8 +104,9 @@ custodio-lan/
       settings/           # configuración versionada del usuario
       cluster/            # rol main/user, HTTP/UDP LAN, estado e historial consolidado
       tray/               # bandeja del sistema y ventana de configuración
-      autostart/          # inicio automático con Windows
+      autostart/          # inicio automático en Windows y macOS
       uninstall/          # lanzador del desinstalador externo (no borra en Python)
+      updater/            # comprobación y actualización del código desde Git
     shared/               # utilidades transversales sin lógica de negocio
   tests/
     slices/
@@ -137,7 +141,7 @@ Reglas de dependencia:
 - `logging` con UTF-8 para diagnóstico; nada de `print` en `src/`; nunca registrar secretos.
 - Uso de `with` para recursos; E/S en streaming; timeout en todas las operaciones de red.
 - Seguridad: sin `eval`, `exec`, `pickle` sobre datos externos, ni `subprocess` con `shell=True`; validar rutas y entradas; no descargar ni ejecutar código en tiempo de ejecución.
-- `subprocess` solo se permite en `slices/settings/adapters/keychain.py` (invoca `/usr/bin/security` con lista de argumentos) y `slices/uninstall/api.py` (lanza el desinstalador temporal de macOS con lista de argumentos y `start_new_session=True`), siempre con `shell=False`; la guardia estática lo verifica.
+- `subprocess` solo se permite en `slices/settings/adapters/keychain.py` (invoca `/usr/bin/security` con lista de argumentos), `slices/uninstall/api.py` (lanza el desinstalador temporal de macOS con lista de argumentos y `start_new_session=True`) y `slices/updater/api.py` (ejecuta `git` con subcomandos y argumentos fijos, y relanza la app tras actualizar), siempre con `shell=False` y sin `executable` personalizado; la guardia estática lo verifica. Los errores de Git se muestran sin credenciales embebidas en URLs.
 - Secretos: DPAPI en Windows (`DpapiSecretProtector`) y Llavero de macOS (`MacKeychainSecretProtector`) en macOS; nunca texto plano.
 - macOS: `pystray` se ejecuta con `run_detached()` integrándose con el runloop de Cocoa de Tkinter en el hilo principal; el inicio automático usa un LaunchAgent propio.
 - En Windows: rutas UNC y rutas largas deben manejarse correctamente; la app no muestra consola (`pythonw` o subsistema GUI). En macOS el lanzador `.command` usa `nohup`/`disown` para dejar la app en segundo plano.
@@ -158,6 +162,7 @@ Reglas de dependencia:
 - Las pruebas nunca usan el NAS real, correo real ni rutas reales del usuario.
 - El desinstalador externo debe tener pruebas que verifiquen que solo puede borrar la carpeta del programa y la integración propia, y nunca `%LOCALAPPDATA%\custodio-lan`, `~/Library/Application Support/custodio-lan` ni rutas del NAS.
 - Adaptadores macOS (`MacAutostart`, `MacKeychainSecretProtector`, lanzador de desinstalación macOS, `data_dir_for`) y scripts `.command` deben tener pruebas con dobles o sandbox POSIX; los scripts `.command` se validan con `bash -n` y el desinstalador se ejecuta en un sandbox que preserva los datos.
+- Actualizador (`slices/updater`): pruebas con repositorios Git locales temporales (sin red) para detectar cambios, aplicar `pull --ff-only`, rechazar árbol sucio y ramas divergentes, detectar cambios en dependencias/instaladores y ocultar credenciales en errores; pruebas del flujo de bandeja con dobles (notificación única por revisión, confirmación, reinicio y aviso de reinstalar instalador).
 - Mientras el usuario no autorice herramientas de calidad, se usa `unittest` y utilidades de la biblioteca estándar. No se instalan `pytest`, `ruff`, `mypy` ni similares por iniciativa propia.
 - Una tarea se considera terminada solo si las pruebas pasan, la guardia de no-borrado pasa y estas reglas se cumplen.
 
@@ -176,6 +181,8 @@ Reglas de dependencia:
 - **Clúster**: roles main/user; conexión por IP/puerto manual y descubrimiento automático en la LAN (ambos); clave de conexión obligatoria; el main consolida el historial de todos incluido el propio y muestra equipo, usuario de Windows y estado de conexión.
 - **Desinstalación**: opción *Desinstalar custodio-lan* en el menú de bandeja/barra de menús con confirmación; desinstalación completa segura (elimina programa, `.venv`/`.python-runtime`, autoarranque, regla de firewall y accesos directos estándar en Windows; programa, `.venv` y LaunchAgent en macOS; conserva la configuración/historial/logs y todos los respaldos del NAS). En Windows requiere permisos de administrador para la regla de firewall.
 - **macOS**: soporte añadido con instalador propio `custodio-lan-installer.command` (Python oficial 3.14.11 con SHA-256 verificado si falta), lanzador `custodio-lan.command`, desinstalador `custodio-lan-uninstall.command`, secretos en el Llavero de macOS, inicio automático mediante LaunchAgent propio, NAS montado en Finder (`/Volumes/...`) y dependencia `pyobjc-framework-Quartz==13.1` (con transitivas de PyObjC) autorizada por el usuario.
+- **Actualizaciones**: opción *Actualizar ahora* (y *Buscar actualizaciones* en bandeja/ventana) cuando se detectan commits nuevos en el remoto Git de la app; comprobación al arrancar y cada 6 horas; `git pull --ff-only origin <rama>` solo con árbol limpio y confirmación, y reinicio automático con la nueva versión. Si la actualización cambió dependencias o instaladores, se avisa de que puede haber que volver a ejecutar el instalador. El actualizador nunca toca configuración, historial, logs ni respaldos del NAS y nunca instala dependencias.
+- **Apodos del clúster**: solo el main puede editar apodos (*Editar apodo…* o doble clic en *Equipos del clúster*); se guardan como eventos `client_alias` append-only en `cluster/events.jsonl`, se muestran junto al nombre real y se usan en el filtro y el historial consolidado. Vaciar el apodo restaura el nombre real.
 
 ## 13. Clúster LAN main/user
 
@@ -194,4 +201,12 @@ Reglas de dependencia:
 - **Clave de conexión**: obligatoria en ambos roles; el main la genera o admite una elegida, la muestra en su pestaña *Conexión* para compartirla y los users deben introducir la misma. Se guarda cifrada con DPAPI. El descubrimiento UDP usa una huella SHA-256 de la clave, nunca la clave en claro.
 - **Historial consolidado del main**: se persiste en un log append-only (`cluster/events.jsonl`) con eventos de información de cliente, conexión/desconexión y ejecuciones remotas. Nunca se borran ejecuciones recibidas. La deduplicación usa `node_id` + `run_id` + huella de la ejecución; reenviar el mismo historial no añade líneas.
 - **Límites de seguridad**: HTTP sin TLS, solo LAN de confianza; sin dependencias externas nuevas (stdlib: `http.server`, `urllib.request`, `socket`). El main debe proteger su puerto; no se expone a Internet.
-- **Pruebas obligatorias del clúster**: protocolo y validación de payloads, presencia/desconexión, sincronización incremental y deduplicación, persistencia append-only tras reinicio, integración real en localhost con descubrimiento UDP y dirección manual, y rechazo por clave incorrecta.
+- **Pruebas obligatorias del clúster**: protocolo y validación de payloads, presencia/desconexión, sincronización incremental y deduplicación, persistencia append-only tras reinicio, integración real en localhost con descubrimiento UDP y dirección manual, rechazo por clave incorrecta, y apodos append-only (guardar, cambiar, vaciar, validar y persistir tras reinicio).
+
+## 14. Actualizador Git
+
+- **Detección**: la app comprueba el remoto de su repositorio al arrancar (unos segundos después) y cada 6 horas, en segundo plano y sin bloquear la interfaz; también al pulsar *Buscar actualizaciones* (ventana o bandeja) que abre la ventana y consulta de inmediato.
+- **Aviso**: si hay commits nuevos, la barra superior de la ventana muestra el número de cambios, las revisiones y el último asunto, se habilita *Actualizar ahora* y se envía una notificación de bandeja una sola vez por revisión remota.
+- **Aplicar**: solo tras confirmación del usuario; se rechaza si hay un respaldo en curso, si el árbol de trabajo está sucio o si la rama no tiene upstream. Se ejecuta `git pull --ff-only origin <rama>` en segundo plano para bajar los cambios; nunca se usa `reset --hard`, `clean` ni `stash`.
+- **Reinicio**: tras aplicar los cambios se cierra la app, se libera la instancia única y se lanza la nueva versión (salvo si hay un respaldo en curso, en cuyo caso se avisa de cerrar y reabrir al terminar). Si cambian dependencias o instaladores, se avisa de que puede haber que volver a ejecutar el instalador; nunca instala dependencias por sí sola.
+- **Requisitos**: la carpeta debe ser un clon Git (`.git`) y `git` debe estar instalado; si no, la interfaz muestra el motivo sin fallar. Los errores de Git se muestran sin credenciales de URL.

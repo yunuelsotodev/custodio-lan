@@ -55,6 +55,7 @@ from custodio_lan.slices.settings.adapters.dpapi import DpapiSecretProtector
 from custodio_lan.slices.settings.adapters.keychain import MacKeychainSecretProtector
 from custodio_lan.slices.settings.ports import SecretProtector
 from custodio_lan.slices.uninstall.api import UninstallLauncher
+from custodio_lan.slices.updater.api import UpdateError, UpdateService, launch_new_instance
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +113,7 @@ def _first_run(settings_service: SettingsService) -> bool:
     return loaded.saved_at is None or loaded.cluster.role is None
 
 
-def _run_application(data_dir: Path) -> int:
+def _run_application(data_dir: Path) -> tuple[int, bool]:
     clock = SystemClock()
     settings_service = SettingsService(
         VersionedConfigRepository(data_dir / "config"),
@@ -257,6 +258,7 @@ def _run_application(data_dir: Path) -> int:
         autostart=autostart,
         autostart_command=autostart_command,
         first_run=first_run,
+        update_service=UpdateService(_project_root()),
     )
     cluster_service.start()
     coordinator.start()
@@ -267,7 +269,7 @@ def _run_application(data_dir: Path) -> int:
         scheduler.stop()
         coordinator.shutdown(timeout=5.0)
         cluster_service.stop()
-    return 0
+    return 0, application.restart_requested
 
 
 def run_application(data_dir: Path | None = None) -> int:
@@ -281,6 +283,8 @@ def run_application(data_dir: Path | None = None) -> int:
         _INSTANCE_MUTEX,
         lock_path=directory / "instance.lock" if sys.platform != "win32" else None,
     )
+    exit_code = 0
+    restart_requested = False
     try:
         if not guard.acquire():
             show_message_box(
@@ -289,7 +293,7 @@ def run_application(data_dir: Path | None = None) -> int:
             )
             return 0
         try:
-            return _run_application(directory)
+            exit_code, restart_requested = _run_application(directory)
         except Exception as exc:
             logger.exception("Error fatal en la aplicación")
             show_message_box(
@@ -298,9 +302,21 @@ def run_application(data_dir: Path | None = None) -> int:
                 f"{exc}\n\nRevisa el registro en:\n{directory / 'logs' / 'app.log'}",
                 error=True,
             )
-            return 1
+            exit_code, restart_requested = 1, False
     finally:
         guard.release()
+    if restart_requested:
+        try:
+            launch_new_instance(_project_root())
+        except UpdateError as exc:
+            logger.exception("No se pudo reiniciar la aplicación tras actualizar")
+            show_message_box(
+                "custodio-lan",
+                "La actualización se aplicó, pero no se pudo reiniciar automáticamente "
+                f"la aplicación:\n{exc}\n\nAbre de nuevo custodio-lan manualmente.",
+                error=True,
+            )
+    return exit_code
 
 
 def main() -> int:

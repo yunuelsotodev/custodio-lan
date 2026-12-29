@@ -145,6 +145,7 @@ def format_client_row(
     view: ClusterClientView,
     last_run: RunRecord | None,
 ) -> tuple[str, ...]:
+    alias = view.alias or "—"
     computer = view.computer_name + (" (main)" if view.is_self else "")
     if view.online and view.last_seen_at is not None and not view.running:
         connection = "Ahora" if view.is_self else format_local_short(view.last_seen_at)
@@ -162,6 +163,7 @@ def format_client_row(
             f"{STATUS_LABELS.get(last_run.status, last_run.status.value)}"
         )
     return (
+        alias,
         computer,
         view.username,
         format_client_status(view),
@@ -171,13 +173,15 @@ def format_client_row(
 
 
 def format_cluster_history_row(view: ClusterRunView) -> tuple[str, ...]:
-    team = f"{view.computer_name} ({view.username})" + (" [main]" if view.is_self else "")
+    display_name = view.alias or view.computer_name
+    team = f"{display_name} ({view.username})" + (" [main]" if view.is_self else "")
     return (team, *format_history_row(view.run))
 
 
 def format_cluster_run_detail(view: ClusterRunView) -> str:
     header = [
         f"Equipo: {view.computer_name}" + (" (main / este equipo)" if view.is_self else ""),
+        f"Apodo: {view.alias or 'Sin apodo'}",
         f"Usuario de la computadora: {view.username}",
         f"ID del nodo: {view.node_id}",
         "",

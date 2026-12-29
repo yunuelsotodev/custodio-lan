@@ -82,6 +82,7 @@ class ClusterClientView:
     running: bool
     last_seen_at: datetime | None
     last_ip: str | None
+    alias: str | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class ClusterRunView:
     username: str
     is_self: bool
     run: RunRecord
+    alias: str | None = None
 
 
 @dataclass(frozen=True)

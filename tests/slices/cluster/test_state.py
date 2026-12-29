@@ -213,5 +213,71 @@ class ClusterMainStateTests(unittest.TestCase):
         self.assertEqual(record.notification_error, "SMTP caído")
 
 
+    # ------------------------------------------------------------------
+    # Apodos de equipos
+    # ------------------------------------------------------------------
+    def test_alias_is_stored_displayed_and_survives_restart(self) -> None:
+        self._heartbeat()
+        log_before = self.store_path.read_text(encoding="utf-8")
+        saved = self.state.set_alias("user-1", "  Casa de María  ")
+        self.assertEqual(saved, "Casa de María")
+        clients = self.state.list_clients(self_running=False)
+        self.assertIsNone(clients[0].alias)
+        self.assertEqual(clients[1].alias, "Casa de María")
+        self.assertEqual(self.state.alias_for("user-1"), "Casa de María")
+        self.assertEqual(self.state.list_aliases(), {"user-1": "Casa de María"})
+        # El log es append-only: solo se añadió el evento client_alias.
+        log_after = self.store_path.read_text(encoding="utf-8")
+        self.assertTrue(log_after.startswith(log_before))
+        self.assertEqual(log_after.count('"event":"client_alias"'), 1)
+
+        restarted = ClusterMainState(self.config, ClusterStore(self.store_path), self.clock)
+        self.assertEqual(restarted.alias_for("user-1"), "Casa de María")
+        self.assertEqual(restarted.list_clients(False)[1].alias, "Casa de María")
+
+    def test_alias_can_be_changed_and_cleared_without_deleting_log_entries(self) -> None:
+        self._heartbeat()
+        self.state.set_alias("user-1", "Casa")
+        content_after_first = self.store_path.read_text(encoding="utf-8")
+        self.state.set_alias("user-1", "Oficina")
+        self.assertEqual(self.state.alias_for("user-1"), "Oficina")
+        content_after_second = self.store_path.read_text(encoding="utf-8")
+        self.assertTrue(content_after_second.startswith(content_after_first))
+
+        self.assertEqual(self.state.set_alias("user-1", "   "), "")
+        self.assertIsNone(self.state.alias_for("user-1"))
+        self.assertIsNone(self.state.list_clients(False)[1].alias)
+        content_after_clear = self.store_path.read_text(encoding="utf-8")
+        self.assertEqual(content_after_clear.count('"event":"client_alias"'), 3)
+        # Los apodos anteriores siguen en el log, pero al reiniciar manda el último.
+        restarted = ClusterMainState(self.config, ClusterStore(self.store_path), self.clock)
+        self.assertIsNone(restarted.alias_for("user-1"))
+
+    def test_alias_same_value_is_noop_and_self_alias_is_allowed(self) -> None:
+        self._heartbeat()
+        self.state.set_alias("user-1", "Casa")
+        lines = self.store_path.read_text(encoding="utf-8").splitlines()
+        self.state.set_alias("user-1", "Casa")
+        self.assertEqual(self.store_path.read_text(encoding="utf-8").splitlines(), lines)
+
+        self.state.set_alias("main-1", "Servidor central")
+        clients = self.state.list_clients(False)
+        self.assertEqual(clients[0].alias, "Servidor central")
+        self.assertEqual(self.state.alias_for("main-1"), "Servidor central")
+
+    def test_alias_validation_rejects_unknown_nodes_and_invalid_text(self) -> None:
+        self._heartbeat()
+        with self.assertRaises(ClusterPayloadError):
+            self.state.set_alias("no-existe", "Casa")
+        with self.assertRaises(ClusterPayloadError):
+            self.state.set_alias("user-1", "x" * 61)
+        with self.assertRaises(ClusterPayloadError):
+            self.state.set_alias("user-1", "mal\napodo")
+        with self.assertRaises(ClusterPayloadError):
+            self.state.set_alias("user-1", 123)  # type: ignore[arg-type]
+        self.assertIsNone(self.state.alias_for("user-1"))
+        self.assertNotIn('"event":"client_alias"', self.store_path.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

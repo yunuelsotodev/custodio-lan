@@ -397,6 +397,15 @@ class ClusterService:
             return []
         return state.list_clients(self._safe_running())
 
+    def set_client_alias(self, node_id: str, alias: str) -> str:
+        """Guarda o quita el apodo de un equipo en el main activo."""
+        with self._lock:
+            config = self._active_config
+            state = self._main_state
+        if config is None or state is None or config.role is not ClusterRole.MAIN:
+            raise ClusterError("El equipo main no está activo")
+        return state.set_alias(node_id, alias)
+
     def global_runs(self) -> list[ClusterRunView]:
         with self._lock:
             config = self._active_config
@@ -412,6 +421,7 @@ class ClusterService:
                     username=config.username,
                     is_self=True,
                     run=record,
+                    alias=state.alias_for(config.node_id),
                 )
             )
         directory = state.client_directory()
@@ -424,6 +434,7 @@ class ClusterService:
                     username=username,
                     is_self=False,
                     run=record,
+                    alias=state.alias_for(node_id),
                 )
             )
         views.sort(key=lambda view: (view.run.started_at, view.run.run_id), reverse=True)

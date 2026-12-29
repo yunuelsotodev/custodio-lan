@@ -65,10 +65,13 @@ ALLOWED_RENAME_FUNCTION = "finalize_partial"
 #   (y su valor Run propio de Windows vía winreg).
 # - keychain.py: invoca /usr/bin/security (Llavero de macOS), sin shell.
 # - uninstall/api.py: lanza el desinstalador externo por plataforma, sin shell.
+# - updater/api.py: ejecuta git con argumentos fijos (fetch/status/pull --ff-only)
+#   y relanza la app tras una actualización confirmada por el usuario, sin shell.
 ALLOWED_OWN_INTEGRATION_FILES = {Path("slices/autostart/api.py")}
 ALLOWED_SUBPROCESS_FILES = {
     Path("slices/settings/adapters/keychain.py"),
     Path("slices/uninstall/api.py"),
+    Path("slices/updater/api.py"),
 }
 SUBPROCESS_CALLS = {
     "subprocess.run",

@@ -7,7 +7,7 @@ import os
 import sys
 import tkinter as tk
 from collections.abc import Callable
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from uuid import uuid4
 
 from custodio_lan.shared.formatting import format_local_datetime
@@ -75,11 +75,12 @@ _HISTORY_COLUMNS = (
     ("tamano", "Tamaño", 70, "e", False),
 )
 _CLIENT_COLUMNS = (
-    ("equipo", "Equipo", 150, "w", True),
-    ("usuario", "Usuario", 110, "w", False),
-    ("estado", "Estado de conexión", 170, "w", False),
-    ("conexion", "Última conexión", 125, "w", False),
-    ("respaldo", "Último respaldo", 170, "w", False),
+    ("apodo", "Apodo", 130, "w", False),
+    ("equipo", "Equipo", 140, "w", True),
+    ("usuario", "Usuario", 95, "w", False),
+    ("estado", "Estado de conexión", 150, "w", False),
+    ("conexion", "Última conexión", 115, "w", False),
+    ("respaldo", "Último respaldo", 160, "w", False),
 )
 
 
@@ -96,6 +97,8 @@ class SettingsWindow:
         autostart: AutostartController,
         autostart_command: str,
         on_saved: Callable[[AppSettings], None],
+        on_check_updates: Callable[[], None] | None = None,
+        on_apply_update: Callable[[], None] | None = None,
     ) -> None:
         self.root = root
         self._settings_service = settings_service
@@ -105,11 +108,14 @@ class SettingsWindow:
         self._autostart = autostart
         self._autostart_command = autostart_command
         self._on_saved = on_saved
+        self._on_check_updates = on_check_updates
+        self._on_apply_update = on_apply_update
 
         self._loaded = AppSettings()
         self._sources: list[SourceFolder] = []
         self._run_details: dict[str, str] = {}
         self._filter_node_by_label: dict[str, str | None] = {}
+        self._clients_by_iid: dict[str, ClusterClientView] = {}
         self._auto_refresh_id: str | None = None
 
         # Respaldo
@@ -140,6 +146,11 @@ class SettingsWindow:
         # Historial
         self._history_summary_var = tk.StringVar()
         self._history_filter_var = tk.StringVar(value="Todos los equipos")
+
+        # Actualizaciones
+        self._update_status_var = tk.StringVar(
+            value="Actualizaciones: pendiente de comprobar."
+        )
 
         self._configure_root()
         self._build_ui()
@@ -187,6 +198,31 @@ class SettingsWindow:
             justify="left",
         )
         self._status_label.pack(side="left", fill="x", expand=True, padx=(12, 0))
+
+        update_frame = ttk.Frame(container)
+        update_frame.pack(side="top", fill="x", pady=(0, 6))
+        self._apply_update_button = ttk.Button(
+            update_frame,
+            text="Actualizar ahora",
+            command=self._on_apply_update_clicked,
+            state="disabled",
+        )
+        self._apply_update_button.pack(side="right")
+        self._check_updates_button = ttk.Button(
+            update_frame,
+            text="Buscar actualizaciones",
+            command=self._on_check_updates_clicked,
+        )
+        self._check_updates_button.pack(side="right", padx=(0, 6))
+        if self._on_check_updates is None:
+            self._check_updates_button.configure(state="disabled")
+        ttk.Label(
+            update_frame,
+            textvariable=self._update_status_var,
+            style="Hint.TLabel",
+            wraplength=520,
+            justify="left",
+        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
 
         self._notebook = ttk.Notebook(container)
         self._notebook.pack(side="top", fill="both", expand=True)
@@ -544,13 +580,13 @@ class SettingsWindow:
             clients_tree_frame,
             columns=[column[0] for column in _CLIENT_COLUMNS],
             show="headings",
-            selectmode="none",
+            selectmode="browse",
             height=4,
         )
         for key, heading, width, anchor, stretch in _CLIENT_COLUMNS:
             self._clients_tree.heading(key, text=heading)
             self._clients_tree.column(
-                key, width=width, minwidth=60, anchor=anchor, stretch=stretch
+                key, width=width, minwidth=55, anchor=anchor, stretch=stretch
             )
         clients_scroll = ttk.Scrollbar(
             clients_tree_frame, orient="vertical", command=self._clients_tree.yview
@@ -558,6 +594,22 @@ class SettingsWindow:
         self._clients_tree.configure(yscrollcommand=clients_scroll.set)
         self._clients_tree.pack(side="left", fill="x", expand=True)
         clients_scroll.pack(side="right", fill="y")
+        self._clients_tree.bind("<Double-Button-1>", self._on_edit_alias)
+        clients_actions = ttk.Frame(self._clients_frame)
+        clients_actions.pack(fill="x", pady=(4, 0))
+        ttk.Button(
+            clients_actions,
+            text="Editar apodo…",
+            command=self._on_edit_alias,
+        ).pack(side="left")
+        ttk.Label(
+            clients_actions,
+            text=(
+                "Selecciona un equipo y pulsa «Editar apodo…» (o doble clic). "
+                "Deja el apodo vacío para usar el nombre real."
+            ),
+            style="Hint.TLabel",
+        ).pack(side="left", padx=(10, 0))
 
         self._history_toolbar = ttk.Frame(parent)
         self._history_toolbar.pack(fill="x", pady=(0, 8))
@@ -773,6 +825,33 @@ class SettingsWindow:
         self._status_var.set(message)
         try:
             self._status_label.configure(foreground="#b02a37" if error else "#0f5132")
+        except tk.TclError:
+            pass
+
+    # ------------------------------------------------------------------
+    # Actualizaciones
+    # ------------------------------------------------------------------
+    def _on_check_updates_clicked(self) -> None:
+        if self._on_check_updates is not None:
+            self._on_check_updates()
+
+    def _on_apply_update_clicked(self) -> None:
+        if self._on_apply_update is not None:
+            self._on_apply_update()
+
+    def set_update_state(
+        self, message: str, *, available: bool = False, busy: bool = False
+    ) -> None:
+        self._update_status_var.set(message)
+        check_state = "disabled" if busy or self._on_check_updates is None else "normal"
+        apply_state = (
+            "normal"
+            if available and not busy and self._on_apply_update is not None
+            else "disabled"
+        )
+        try:
+            self._check_updates_button.configure(state=check_state)
+            self._apply_update_button.configure(state=apply_state)
         except tk.TclError:
             pass
 
@@ -1155,19 +1234,21 @@ class SettingsWindow:
 
         for client in clients:
             suffix = " [main]" if client.is_self else ""
+            display_name = client.alias or client.computer_name
             options.append(
                 (
                     client.node_id,
-                    unique_label(f"{client.computer_name} ({client.username}){suffix}"),
+                    unique_label(f"{display_name} ({client.username}){suffix}"),
                 )
             )
         known_nodes = {node_id for node_id, _label in options if node_id is not None}
         for view in all_views:
             if view.node_id not in known_nodes:
+                display_name = view.alias or view.computer_name
                 options.append(
                     (
                         view.node_id,
-                        unique_label(f"{view.computer_name} ({view.username})"),
+                        unique_label(f"{display_name} ({view.username})"),
                     )
                 )
                 known_nodes.add(view.node_id)
@@ -1214,11 +1295,14 @@ class SettingsWindow:
                 last_run[view.node_id] = view.run
         selected = self._clients_tree.selection()
         self._clients_tree.delete(*self._clients_tree.get_children())
+        self._clients_by_iid = {}
         for client in clients:
+            iid = f"client|{client.node_id}"
+            self._clients_by_iid[iid] = client
             self._clients_tree.insert(
                 "",
                 "end",
-                iid=f"client|{client.node_id}",
+                iid=iid,
                 values=format_client_row(client, last_run.get(client.node_id)),
             )
         if selected:
@@ -1227,6 +1311,49 @@ class SettingsWindow:
             ]
             if existing:
                 self._clients_tree.selection_set(existing)
+
+    def _on_edit_alias(self, _event: object = None) -> None:
+        if self._loaded.cluster.role is not NodeRole.MAIN:
+            return
+        selected = self._clients_tree.selection()
+        client = self._clients_by_iid.get(selected[0]) if selected else None
+        if client is None:
+            messagebox.showinfo(
+                "Apodo del equipo",
+                "Selecciona primero un equipo en la lista *Equipos del clúster*.",
+                parent=self.root,
+            )
+            return
+        new_alias = simpledialog.askstring(
+            "Apodo del equipo",
+            (
+                f"Apodo para {client.computer_name} ({client.username}):\n"
+                "Déjalo vacío para usar el nombre real del equipo."
+            ),
+            initialvalue=client.alias or "",
+            parent=self.root,
+        )
+        if new_alias is None:
+            return
+        try:
+            saved_alias = self._cluster_service.set_client_alias(
+                client.node_id, new_alias
+            )
+        except Exception as exc:
+            logger.exception("No se pudo guardar el apodo del equipo")
+            messagebox.showerror(
+                "Apodo del equipo",
+                f"No se pudo guardar el apodo:\n{exc}",
+                parent=self.root,
+            )
+            return
+        self._refresh_main_history()
+        if saved_alias:
+            self._set_status(f"Apodo guardado para {client.computer_name}: {saved_alias}")
+        else:
+            self._set_status(
+                f"Apodo eliminado para {client.computer_name}; se usará su nombre real."
+            )
 
     def _on_filter_changed(self, _event: object = None) -> None:
         if self._loaded.cluster.role is NodeRole.MAIN:

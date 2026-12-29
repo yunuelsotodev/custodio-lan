@@ -26,10 +26,18 @@ from custodio_lan.slices.settings.api import AppSettings, SettingsService
 from custodio_lan.slices.uninstall.api import UninstallLauncher
 from custodio_lan.slices.tray.dispatcher import UiDispatcher
 from custodio_lan.slices.tray.window import SettingsWindow
+from custodio_lan.slices.updater.api import (
+    UpdateError,
+    UpdateInfo,
+    UpdateResult,
+    UpdateService,
+)
 
 logger = logging.getLogger(__name__)
 
 _ICON_PATH = Path(__file__).resolve().parents[2] / "assets" / "icon.png"
+_UPDATE_INITIAL_DELAY_MS = 5000
+_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000
 
 
 class TrayApplication:
@@ -46,6 +54,7 @@ class TrayApplication:
         autostart: AutostartController,
         autostart_command: str,
         first_run: bool,
+        update_service: UpdateService | None = None,
     ) -> None:
         self._settings_service = settings_service
         self._history_service = history_service
@@ -56,6 +65,13 @@ class TrayApplication:
         self._autostart = autostart
         self._autostart_command = autostart_command
         self._first_run = first_run
+        self._update_service = update_service
+        self._update_check_running = False
+        self._update_apply_running = False
+        self._latest_update: UpdateInfo | None = None
+        self._notified_update_revision: str | None = None
+        self._restart_requested = False
+        self._update_timer_id: str | None = None
 
         self._root = tk.Tk()
         self._root.withdraw()
@@ -70,6 +86,8 @@ class TrayApplication:
             autostart=autostart,
             autostart_command=autostart_command,
             on_saved=self._on_settings_saved,
+            on_check_updates=self._request_update_check,
+            on_apply_update=self._request_apply_update,
         )
         self._icon = self._build_icon()
         self._tray_thread: threading.Thread | None = None
@@ -95,6 +113,7 @@ class TrayApplication:
             ),
             pystray.MenuItem("Ver historial", self._tray_open_history),
             pystray.MenuItem("Ejecutar respaldo ahora", self._tray_run_now),
+            pystray.MenuItem("Buscar actualizaciones", self._tray_check_updates),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Desinstalar custodio-lan", self._tray_uninstall),
             pystray.MenuItem("Salir", self._tray_exit),
@@ -122,6 +141,9 @@ class TrayApplication:
         self._dispatcher.post(lambda: self._window.show("history"))
 
     def _tray_run_now(self, _icon: object = None, _item: object = None) -> None:
+        if self._update_apply_running:
+            self._notify("Hay una actualización en curso. Espera a que termine.")
+            return
         status = self._coordinator.submit_manual()
         if status is ManualRunStatus.ACEPTADO:
             self._notify("Respaldo iniciado en segundo plano.")
@@ -131,16 +153,310 @@ class TrayApplication:
             self._notify("Configura primero el respaldo antes de ejecutarlo.")
             self._dispatcher.post(lambda: self._window.show("config"))
 
+    def _tray_check_updates(self, _icon: object = None, _item: object = None) -> None:
+        def open_and_check() -> None:
+            self._window.show("config")
+            self._request_update_check()
+
+        self._dispatcher.post(open_and_check)
+
     def _tray_uninstall(self, _icon: object = None, _item: object = None) -> None:
         self._dispatcher.post(self._request_uninstall)
 
     def _tray_exit(self, _icon: object = None, _item: object = None) -> None:
         self._dispatcher.post(self._request_exit)
 
+    @property
+    def restart_requested(self) -> bool:
+        """Indica si se cerró la app para reiniciarla tras una actualización."""
+        return self._restart_requested
+
+    # ------------------------------------------------------------------
+    # Actualizaciones (hilo de interfaz + hilo de trabajo)
+    # ------------------------------------------------------------------
+    def _schedule_update_check(self, delay_ms: int) -> None:
+        if self._closing:
+            return
+        try:
+            self._update_timer_id = self._root.after(delay_ms, self._on_update_timer)
+        except tk.TclError:
+            self._update_timer_id = None
+
+    def _on_update_timer(self) -> None:
+        self._update_timer_id = None
+        if self._closing:
+            return
+        self._start_update_check(manual=False)
+        self._schedule_update_check(_UPDATE_INTERVAL_MS)
+
+    def _request_update_check(self) -> None:
+        if not self._closing:
+            self._start_update_check(manual=True)
+
+    def _start_update_check(self, *, manual: bool) -> None:
+        service = self._update_service
+        if service is None:
+            self._window.set_update_state(
+                "Actualizaciones no disponibles en esta instalación.",
+                available=False,
+                busy=False,
+            )
+            return
+        if not service.is_available():
+            message = (
+                "No se puede actualizar automáticamente: la carpeta del programa "
+                "no es un repositorio Git."
+            )
+            self._window.set_update_state(message, available=False, busy=False)
+            if manual:
+                self._window.show_warning("Buscar actualizaciones", message)
+            return
+        if self._update_apply_running:
+            if manual:
+                self._window.set_update_state(
+                    "Aplicando actualización; espera a que termine…",
+                    available=False,
+                    busy=True,
+                )
+            return
+        if self._update_check_running:
+            if manual:
+                self._window.set_update_state(
+                    "Comprobando si hay cambios nuevos…",
+                    available=False,
+                    busy=True,
+                )
+            return
+        self._update_check_running = True
+        self._window.set_update_state(
+            "Comprobando si hay cambios nuevos…", available=False, busy=True
+        )
+
+        def worker() -> None:
+            info: UpdateInfo | None = None
+            error: str | None = None
+            try:
+                info = service.check_for_updates()
+            except UpdateError as exc:
+                error = str(exc)
+            except Exception as exc:
+                logger.exception("Error inesperado comprobando actualizaciones")
+                error = f"Error inesperado: {exc}"
+            self._dispatcher.post(lambda: self._on_update_checked(info, error, manual))
+
+        threading.Thread(
+            target=worker, name="comprobar-actualizaciones", daemon=True
+        ).start()
+
+    def _on_update_checked(
+        self,
+        info: UpdateInfo | None,
+        error: str | None,
+        manual: bool,
+    ) -> None:
+        self._update_check_running = False
+        if self._closing:
+            return
+        if error is not None or info is None:
+            detail = error or "Respuesta vacía al comprobar actualizaciones"
+            logger.warning("No se pudo comprobar actualizaciones: %s", detail)
+            previous = self._latest_update
+            still_available = bool(previous and previous.update_available)
+            self._window.set_update_state(
+                f"No se pudo comprobar si hay actualizaciones: {detail}",
+                available=still_available,
+                busy=False,
+            )
+            if manual:
+                self._window.show_warning(
+                    "Buscar actualizaciones",
+                    f"No se pudo comprobar si hay actualizaciones:\n{detail}",
+                )
+            return
+        self._latest_update = info
+        if info.update_available:
+            subject = f" — {info.commits[0]}" if info.commits else ""
+            self._window.set_update_state(
+                f"Actualización disponible: {info.pending_count} cambio(s) nuevo(s) "
+                f"({info.current_revision} → {info.latest_revision}){subject}.",
+                available=True,
+                busy=False,
+            )
+            if self._notified_update_revision != info.latest_revision:
+                self._notified_update_revision = info.latest_revision
+                self._notify(
+                    f"Hay una actualización disponible ({info.pending_count} cambios). "
+                    "Abre la configuración para actualizarla."
+                )
+            return
+        self._notified_update_revision = None
+        self._window.set_update_state(
+            f"La aplicación está al día (versión {info.current_revision}).",
+            available=False,
+            busy=False,
+        )
+
+    def _request_apply_update(self) -> None:
+        if self._closing or self._update_apply_running:
+            return
+        service = self._update_service
+        if service is None or not service.is_available():
+            self._window.show_warning(
+                "Actualizar aplicación",
+                "La carpeta del programa no es un repositorio Git; "
+                "no se puede actualizar automáticamente.",
+            )
+            return
+        if self._update_check_running:
+            self._window.show_info(
+                "Actualizar aplicación",
+                "Espera a que termine la comprobación de cambios.",
+            )
+            return
+        if self._coordinator.is_busy:
+            self._window.show("history")
+            self._window.show_info(
+                "Respaldo en curso",
+                "Hay un respaldo en curso. Espera a que termine antes de actualizar.",
+            )
+            return
+        info = self._latest_update
+        if info is None or not info.update_available:
+            self._window.show_info(
+                "Actualizar aplicación",
+                "No hay ninguna actualización pendiente. "
+                "Pulsa «Buscar actualizaciones» para comprobarlo.",
+            )
+            return
+        installer = (
+            "custodio-lan-installer.command"
+            if sys.platform == "darwin"
+            else "custodio-lan.cmd"
+        )
+        commits_text = "\n".join(f"• {commit}" for commit in info.commits) or "• (sin detalle)"
+        if info.dependencies_changed:
+            dependency_note = (
+                "Esta actualización modifica dependencias o instaladores. La aplicación "
+                f"se reiniciará al terminar; si no arranca o falla algo, vuelve a ejecutar {installer}."
+            )
+        else:
+            dependency_note = (
+                "La aplicación se reiniciará automáticamente al terminar para usar la nueva versión."
+            )
+        message = (
+            "Se aplicarán estos cambios nuevos del repositorio:\n\n"
+            f"{commits_text}\n\n"
+            f"Versión actual: {info.current_revision}\n"
+            f"Versión nueva: {info.latest_revision}\n\n"
+            f"{dependency_note}\n\n"
+            "No se modificarán la configuración, el historial, los logs ni los "
+            "respaldos del NAS."
+        )
+        if not self._window.ask_yes_no("Actualizar aplicación", message):
+            return
+        self._scheduler.stop()
+        self._update_apply_running = True
+        self._window.set_update_state(
+            "Aplicando actualización…", available=False, busy=True
+        )
+
+        def worker() -> None:
+            result: UpdateResult | None = None
+            error: str | None = None
+            try:
+                result = service.apply_update()
+            except UpdateError as exc:
+                error = str(exc)
+            except Exception as exc:
+                logger.exception("Error inesperado aplicando la actualización")
+                error = f"Error inesperado: {exc}"
+            self._dispatcher.post(lambda: self._on_update_applied(result, error))
+
+        threading.Thread(target=worker, name="aplicar-actualizacion", daemon=True).start()
+
+    def _on_update_applied(
+        self, result: UpdateResult | None, error: str | None
+    ) -> None:
+        self._update_apply_running = False
+        if self._closing:
+            return
+        if error is not None or result is None:
+            detail = error or "Respuesta vacía al aplicar la actualización"
+            self._scheduler.start()
+            logger.warning("No se pudo aplicar la actualización: %s", detail)
+            still_available = bool(self._latest_update and self._latest_update.update_available)
+            self._window.set_update_state(
+                f"No se pudo aplicar la actualización: {detail}",
+                available=still_available,
+                busy=False,
+            )
+            self._window.show_error(
+                "Actualizar aplicación",
+                f"No se pudo aplicar la actualización:\n{detail}",
+            )
+            return
+        if not result.updated:
+            self._latest_update = None
+            self._scheduler.start()
+            self._window.set_update_state(
+                f"La aplicación ya estaba en la última versión ({result.new_revision}).",
+                available=False,
+                busy=False,
+            )
+            return
+        self._latest_update = None
+        if self._coordinator.is_busy:
+            self._scheduler.start()
+            self._window.set_update_state(
+                f"Actualización aplicada ({result.new_revision}); hay un respaldo en curso. "
+                "Cuando termine, cierra y vuelve a abrir la app.",
+                available=False,
+                busy=False,
+            )
+            self._window.show_warning(
+                "Actualizar aplicación",
+                f"El código se actualizó a la versión {result.new_revision}, pero hay un "
+                "respaldo en curso.\n\nCuando termine el respaldo, cierra y vuelve a abrir "
+                "custodio-lan para usar la nueva versión.",
+            )
+            return
+        self._restart_requested = True
+        self._window.set_update_state(
+            f"Actualización aplicada ({result.new_revision}). Reiniciando la aplicación…",
+            available=False,
+            busy=True,
+        )
+        if result.dependencies_changed:
+            installer = (
+                "custodio-lan-installer.command"
+                if sys.platform == "darwin"
+                else "custodio-lan.cmd"
+            )
+            self._window.show_warning(
+                "Actualizar aplicación",
+                f"Actualización aplicada a la versión {result.new_revision}. "
+                "Esta actualización modificó dependencias o instaladores.\n\n"
+                f"Si la aplicación no arranca o falla algo, vuelve a ejecutar {installer}. "
+                "La aplicación se reiniciará ahora para usar la nueva versión.",
+            )
+        else:
+            self._window.show_info(
+                "Actualizar aplicación",
+                f"Actualización aplicada a la versión {result.new_revision}. "
+                "La aplicación se reiniciará ahora para usar la nueva versión.",
+            )
+        self.shutdown()
+
     # ------------------------------------------------------------------
     # Hilo de interfaz (Tkinter)
     # ------------------------------------------------------------------
     def _request_exit(self) -> None:
+        if self._update_apply_running:
+            self._window.show_warning(
+                "Actualización en curso",
+                "Hay una actualización en curso. Espera a que termine para salir.",
+            )
+            return
         # Se detiene primero el planificador para que no pueda encolar un
         # respaldo nuevo justo después de comprobar si hay trabajo en curso.
         self._scheduler.stop()
@@ -156,6 +472,12 @@ class TrayApplication:
         self.shutdown()
 
     def _request_uninstall(self) -> None:
+        if self._update_apply_running:
+            self._window.show_warning(
+                "Actualización en curso",
+                "Hay una actualización en curso. Espera a que termine antes de desinstalar.",
+            )
+            return
         if self._coordinator.is_busy:
             self._window.show("history")
             self._window.show_info(
@@ -283,12 +605,19 @@ class TrayApplication:
             )
             self._tray_thread.start()
         self._root.after(120, self._post_startup)
+        self._schedule_update_check(_UPDATE_INITIAL_DELAY_MS)
         self._root.mainloop()
 
     def shutdown(self) -> None:
         if self._closing:
             return
         self._closing = True
+        if self._update_timer_id is not None:
+            try:
+                self._root.after_cancel(self._update_timer_id)
+            except tk.TclError:
+                pass
+            self._update_timer_id = None
         try:
             self._scheduler.stop()
         except Exception:
