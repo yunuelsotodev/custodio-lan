@@ -6,13 +6,20 @@ rem Program folder to remove. The app passes it when launching a TEMP copy.
 if not defined CUSTODIO_UNINSTALL_ROOT set "CUSTODIO_UNINSTALL_ROOT=%~dp0"
 if "%CUSTODIO_UNINSTALL_ROOT:~-1%"=="\" set "CUSTODIO_UNINSTALL_ROOT=%CUSTODIO_UNINSTALL_ROOT:~0,-1%"
 
-rem If this script is running from inside the program folder, copy it to TEMP
-rem and launch that copy elevated. This keeps the program folder free of locks.
+rem If this script is running from inside the program folder, build a TEMP copy
+rem with the program folder written into it and launch that copy elevated.
+rem (Elevation does not preserve modified environment variables.)
 if defined CUSTODIO_UNINSTALL_TEMP goto :elevation_check
 if not exist "%~dp0custodio-lan.pyw" goto :elevation_check
-set "CUSTODIO_UNINSTALL_TEMP=1"
 set "TMP_SCRIPT=%TEMP%\custodio-lan-uninstall-%RANDOM%%RANDOM%.cmd"
-copy /Y "%~f0" "%TMP_SCRIPT%" >nul
+(
+    echo @echo off
+    echo setlocal EnableExtensions
+    echo set "CUSTODIO_UNINSTALL_ROOT=%~dp0"
+    echo set "CUSTODIO_UNINSTALL_TEMP=1"
+) > "%TMP_SCRIPT%"
+if errorlevel 1 goto :copy_error
+type "%~f0" >> "%TMP_SCRIPT%"
 if errorlevel 1 goto :copy_error
 start "" /min powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%TMP_SCRIPT%' -Verb RunAs"
 exit /b 0
@@ -66,10 +73,10 @@ if exist "%PUBLIC%\Desktop\custodio-lan.lnk" del /f /q "%PUBLIC%\Desktop\custodi
 if exist "%APPDATA%\Microsoft\Windows\Start Menu\Programs\custodio-lan.lnk" del /f /q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\custodio-lan.lnk" >nul 2>&1
 
 cd /d "%TEMP%"
-timeout /t 1 /nobreak >nul
+ping -n 2 127.0.0.1 >nul
 rmdir /s /q "%APP_DIR%" >nul 2>&1
 if not exist "%APP_DIR%" goto :removed
-timeout /t 2 /nobreak >nul
+ping -n 3 127.0.0.1 >nul
 rmdir /s /q "%APP_DIR%" >nul 2>&1
 if not exist "%APP_DIR%" goto :removed
 echo.

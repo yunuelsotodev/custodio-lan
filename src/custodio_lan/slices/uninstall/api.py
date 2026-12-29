@@ -53,22 +53,31 @@ class UninstallLauncher:
         if not script.is_file():
             raise UninstallError(f"No se encontró el desinstalador: {script}")
         try:
-            content = script.read_bytes().decode("utf-8")
+            script_content = script.read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise UninstallError(f"No se pudo leer el desinstalador: {exc}") from exc
 
+        # La elevación de Windows (UAC) no conserva variables de entorno
+        # modificadas por el proceso padre. Por eso la ruta del programa y el
+        # PID se escriben directamente en la cabecera de la copia temporal:
+        # así la copia elevada siempre sabe qué carpeta debe eliminar.
+        root_for_batch = str(self._project_root.resolve()).replace("%", "%%")
+        header = (
+            "@echo off\r\n"
+            "setlocal EnableExtensions\r\n"
+            f'set "CUSTODIO_UNINSTALL_ROOT={root_for_batch}"\r\n'
+            f'set "CUSTODIO_UNINSTALL_PID={os.getpid()}"\r\n'
+            'set "CUSTODIO_UNINSTALL_TEMP=1"\r\n'
+        )
         temp_dir = self._temp_dir or Path(tempfile.gettempdir())
         temp_path = temp_dir / f"custodio-lan-uninstall-{os.getpid()}-{uuid4().hex[:8]}.cmd"
         try:
-            write_new_text(temp_path, content)
+            write_new_text(temp_path, header + script_content)
         except OSError as exc:
             raise UninstallError(
                 f"No se pudo preparar el desinstalador temporal: {exc}"
             ) from exc
 
-        os.environ["CUSTODIO_UNINSTALL_ROOT"] = str(self._project_root.resolve())
-        os.environ["CUSTODIO_UNINSTALL_PID"] = str(os.getpid())
-        os.environ["CUSTODIO_UNINSTALL_TEMP"] = "1"
         try:
             start(str(temp_path))
         except OSError as exc:
