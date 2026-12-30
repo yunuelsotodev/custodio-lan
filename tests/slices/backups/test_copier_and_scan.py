@@ -103,6 +103,34 @@ class ScanSourceTests(unittest.TestCase):
         with self.assertRaises(BackupScanError):
             scan_source(SourceSpec("src-1", self.root / "no-existe"))
 
+    def test_scan_skips_dependency_cache_and_system_files(self) -> None:
+        (self.source / "documento.txt").write_text("dato", encoding="utf-8")
+        for ignored_dir in ("node_modules", "__pycache__", ".git", ".venv", ".cache"):
+            folder = self.source / ignored_dir
+            folder.mkdir()
+            (folder / "archivo.txt").write_text("no respaldar", encoding="utf-8")
+        deep = self.source / "proyecto" / "node_modules" / "pkg"
+        deep.mkdir(parents=True)
+        (deep / "index.js").write_text("x", encoding="utf-8")
+        (self.source / "proyecto" / "real.txt").write_text("sí", encoding="utf-8")
+        (self.source / ".DS_Store").write_text("x", encoding="utf-8")
+        (self.source / "Thumbs.db").write_text("x", encoding="utf-8")
+
+        result = scan_source(SourceSpec("src-1", self.source))
+
+        self.assertEqual(
+            [item.relative_path for item in result.files],
+            ["documento.txt", "proyecto/real.txt"],
+        )
+        self.assertEqual(result.skipped_ignored, 8)
+
+    def test_scan_inside_ignored_named_root_still_copies_it(self) -> None:
+        base = self.root / "node_modules"
+        base.mkdir()
+        (base / "paquete.js").write_text("contenido", encoding="utf-8")
+        result = scan_source(SourceSpec("src-1", base))
+        self.assertEqual([item.relative_path for item in result.files], ["paquete.js"])
+
     def test_symlinks_are_not_followed(self) -> None:
         outside = self.root / "fuera"
         outside.mkdir()

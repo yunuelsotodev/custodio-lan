@@ -33,6 +33,10 @@ class BackupCancelledError(BackupError):
     """El usuario detuvo la ejecución del respaldo."""
 
 
+class BackupNetworkError(BackupError):
+    """Se perdió el acceso al destino de red durante la copia."""
+
+
 class ManifestError(BackupError):
     """El manifiesto no se pudo leer o no es válido."""
 

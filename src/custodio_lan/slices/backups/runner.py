@@ -2,19 +2,28 @@
 
 from __future__ import annotations
 
+import errno
 import logging
+import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from custodio_lan.shared.clock import Clock
-from custodio_lan.shared.file_ops import create_unique_directory, write_new_text
+from custodio_lan.shared.file_ops import (
+    create_unique_directory,
+    ensure_directory,
+    write_new_text,
+)
 from custodio_lan.shared.time_utils import to_iso, to_utc
 from custodio_lan.slices.backups.errors import (
     BackupCancelledError,
     BackupCopyError,
     BackupError,
+    BackupNetworkError,
     ManifestError,
 )
 from custodio_lan.slices.backups.file_ops import ExclusiveFileCopier, scan_source
@@ -28,6 +37,7 @@ from custodio_lan.slices.backups.models import (
     STAGING_DIRNAME,
     BackupJobSpec,
     BackupRequest,
+    CopyOutcome,
     FileCopier,
     ManifestEntry,
     ManifestSource,
@@ -48,6 +58,48 @@ from custodio_lan.slices.history.api import (
 )
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_COPY_WORKERS = 4
+_NETWORK_WINERRORS = frozenset(
+    {53, 54, 59, 64, 67, 121, 1203, 1231, 12002, 12029, 12030}
+)
+_NETWORK_ERRNOS = frozenset(
+    value
+    for name in (
+        "ENETDOWN",
+        "ENETUNREACH",
+        "EHOSTDOWN",
+        "EHOSTUNREACH",
+        "ECONNRESET",
+        "ECONNREFUSED",
+        "ECONNABORTED",
+        "ETIMEDOUT",
+        "EPIPE",
+    )
+    if (value := getattr(errno, name, None)) is not None
+)
+
+
+@dataclass(frozen=True)
+class _FileCopyResult:
+    status: str  # "ok", "failed", "network" o "aborted"
+    outcome: CopyOutcome | None = None
+    failure: FileFailure | None = None
+    detail: str | None = None
+
+
+def _is_network_failure(exc: BaseException) -> bool:
+    """Detecta errores de pérdida de conexión con el destino de red."""
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if getattr(current, "winerror", None) in _NETWORK_WINERRORS:
+            return True
+        if getattr(current, "errno", None) in _NETWORK_ERRNOS:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def _new_run_id(started_at: datetime) -> str:
@@ -117,11 +169,50 @@ class BackupRunner:
         clock: Clock,
         copier: FileCopier | None = None,
         network: NetworkAuthenticator | None = None,
+        copy_workers: int = DEFAULT_COPY_WORKERS,
     ) -> None:
+        if copy_workers < 1:
+            raise ValueError("El número de copias en paralelo debe ser positivo")
         self._history = history
         self._clock = clock
         self._copier = copier or ExclusiveFileCopier()
         self._network = network
+        self._copy_workers = copy_workers
+
+    def _copy_one_file(
+        self,
+        scanned_file: ScannedFile,
+        staging_path: Path,
+        final_path: Path,
+        cancel_check: Callable[[], bool],
+    ) -> _FileCopyResult:
+        if cancel_check():
+            return _FileCopyResult(status="aborted")
+        try:
+            outcome = self._copier.copy_verified(
+                scanned_file.absolute_path,
+                staging_path,
+                final_path,
+                cancel_check=cancel_check,
+            )
+        except BackupCancelledError:
+            return _FileCopyResult(status="aborted")
+        except (BackupError, OSError) as exc:
+            detail = str(exc).strip() or type(exc).__name__
+            failure = FileFailure(
+                source_path=str(scanned_file.absolute_path),
+                relative_path=scanned_file.relative_path,
+                error_type=type(exc).__name__,
+                error_message=detail[:1000],
+            )
+            if _is_network_failure(exc):
+                return _FileCopyResult(
+                    status="network",
+                    failure=failure,
+                    detail=detail[:300],
+                )
+            return _FileCopyResult(status="failed", failure=failure)
+        return _FileCopyResult(status="ok", outcome=outcome)
 
     def run(self, request: BackupRequest) -> RunResult:
         job: BackupJobSpec = request.job
@@ -217,10 +308,17 @@ class BackupRunner:
 
             scanned: list[ScannedFile] = []
             skipped_links = 0
+            skipped_ignored = 0
             for source in job.sources:
                 scan_result = scan_source(source)
                 scanned.extend(scan_result.files)
                 skipped_links += scan_result.skipped_links
+                skipped_ignored += scan_result.skipped_ignored
+            if skipped_ignored:
+                logger.info(
+                    "Se omitieron %d carpetas/archivos ignorados (dependencias, cachés o metadatos)",
+                    skipped_ignored,
+                )
 
             plan = plan_files(scanned, baseline_manifest)
             files_unchanged = plan.unchanged_files
@@ -232,6 +330,7 @@ class BackupRunner:
 
             sources_by_id = {source.source_id: source for source in job.sources}
             entries: list[ManifestEntry] = []
+            copy_jobs: list[tuple[ScannedFile, Path, Path]] = []
             for scanned_file in plan.to_copy:
                 source = sources_by_id[scanned_file.source_id]
                 relative = PurePosixPath(scanned_file.relative_path)
@@ -246,45 +345,94 @@ class BackupRunner:
                     / source.destination_folder()
                     / Path(*relative.parts)
                 )
-                try:
-                    _raise_if_cancelled(cancel_check)
-                    outcome = self._copier.copy_verified(
-                        scanned_file.absolute_path,
-                        staging_path,
-                        final_path,
-                        cancel_check=cancel_check,
+                copy_jobs.append((scanned_file, staging_path, final_path))
+
+            if copy_jobs:
+                ensure_directory(run_dir / STAGING_DIRNAME)
+                abort_event = threading.Event()
+
+                def should_stop() -> bool:
+                    return abort_event.is_set() or (
+                        cancel_check is not None and cancel_check()
                     )
-                except BackupCancelledError:
-                    raise
-                except (BackupError, OSError) as exc:
-                    detail = str(exc).strip() or type(exc).__name__
-                    failed_files.append(
-                        FileFailure(
-                            source_path=str(scanned_file.absolute_path),
-                            relative_path=scanned_file.relative_path,
-                            error_type=type(exc).__name__,
-                            error_message=detail[:1000],
-                        )
-                    )
-                    logger.warning(
-                        "No se pudo copiar %s; se continúa con el siguiente archivo: %s",
-                        scanned_file.absolute_path,
-                        detail,
-                    )
-                    continue
-                entries.append(
-                    ManifestEntry(
-                        source_id=scanned_file.source_id,
-                        origin_path=scanned_file.origin_path,
-                        relative_path=scanned_file.relative_path,
-                        size=outcome.size,
-                        mtime_ns=outcome.mtime_ns,
-                        sha256=outcome.sha256,
-                        destination_path=final_path.relative_to(run_dir).as_posix(),
-                    )
+
+                executor = ThreadPoolExecutor(
+                    max_workers=self._copy_workers,
+                    thread_name_prefix="copia",
                 )
-                files_copied += 1
-                bytes_copied += outcome.size
+                pending_error: BaseException | None = None
+                try:
+                    submitted: list[
+                        tuple[ScannedFile, Path, object]
+                    ] = []
+                    for scanned_file, staging_path, final_path in copy_jobs:
+                        if should_stop():
+                            raise BackupCancelledError("Respaldo detenido por el usuario.")
+                        future = executor.submit(
+                            self._copy_one_file,
+                            scanned_file,
+                            staging_path,
+                            final_path,
+                            should_stop,
+                        )
+                        submitted.append((scanned_file, final_path, future))
+
+                    network_error: _FileCopyResult | None = None
+                    for scanned_file, final_path, future in submitted:
+                        result: _FileCopyResult = future.result()  # type: ignore[union-attr]
+                        if result.status == "aborted":
+                            if cancel_check is not None and cancel_check():
+                                raise BackupCancelledError(
+                                    "Respaldo detenido por el usuario."
+                                )
+                            continue
+                        if result.status == "network":
+                            network_error = result
+                            abort_event.set()
+                            break
+                        if result.status == "failed":
+                            failure = result.failure
+                            assert failure is not None
+                            failed_files.append(failure)
+                            logger.warning(
+                                "No se pudo copiar %s; se continúa con el siguiente archivo: %s",
+                                scanned_file.absolute_path,
+                                failure.error_message,
+                            )
+                            continue
+                        outcome = result.outcome
+                        assert outcome is not None
+                        entries.append(
+                            ManifestEntry(
+                                source_id=scanned_file.source_id,
+                                origin_path=scanned_file.origin_path,
+                                relative_path=scanned_file.relative_path,
+                                size=outcome.size,
+                                mtime_ns=outcome.mtime_ns,
+                                sha256=outcome.sha256,
+                                destination_path=final_path.relative_to(run_dir).as_posix(),
+                            )
+                        )
+                        files_copied += 1
+                        bytes_copied += outcome.size
+
+                    if cancel_check is not None and cancel_check():
+                        raise BackupCancelledError("Respaldo detenido por el usuario.")
+                    if network_error is not None:
+                        failure = network_error.failure
+                        assert failure is not None
+                        raise BackupNetworkError(
+                            "Se perdió la conexión con el destino del respaldo "
+                            f"({job.destination_root}) al copiar {failure.source_path}: "
+                            f"{network_error.detail or failure.error_message}"
+                        )
+                except BaseException as exc:
+                    abort_event.set()
+                    pending_error = exc
+                finally:
+                    executor.shutdown(wait=True, cancel_futures=True)
+                if pending_error is not None:
+                    raise pending_error
 
             _raise_if_cancelled(cancel_check)
             if failed_files:

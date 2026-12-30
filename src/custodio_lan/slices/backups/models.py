@@ -82,6 +82,7 @@ class ScannedFile:
 class ScanResult:
     files: tuple[ScannedFile, ...]
     skipped_links: int
+    skipped_ignored: int = 0
 
 
 @dataclass(frozen=True)

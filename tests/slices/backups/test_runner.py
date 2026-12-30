@@ -64,8 +64,15 @@ class BackupRunnerTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         os.utime(path, ns=(mtime_ns, mtime_ns))
 
-    def _runner(self, copier: object | None = None) -> BackupRunner:
-        return BackupRunner(self.history, self.clock, copier or ExclusiveFileCopier())  # type: ignore[arg-type]
+    def _runner(
+        self, copier: object | None = None, copy_workers: int = 1
+    ) -> BackupRunner:
+        return BackupRunner(
+            self.history,
+            self.clock,
+            copier or ExclusiveFileCopier(),  # type: ignore[arg-type]
+            copy_workers=copy_workers,
+        )
 
     def _run(self, runner: BackupRunner, **request_overrides: object):
         request = BackupRequest(
@@ -396,6 +403,95 @@ class BackupRunnerTests(unittest.TestCase):
         record = self.history.list_runs()[0]
         self.assertEqual(record.files_failed, 2)
         self.assertEqual(len(record.failed_files), 2)
+
+    def test_files_are_copied_in_parallel_preserving_manifest_order(self) -> None:
+        import threading
+
+        class ConcurrentCopier:
+            def __init__(self) -> None:
+                self._delegate = ExclusiveFileCopier()
+                self._barrier = threading.Barrier(2)
+                self._lock = threading.Lock()
+                self._calls = 0
+
+            def copy_verified(
+                self, source_path, staging_path, final_path, *, cancel_check=None
+            ):
+                with self._lock:
+                    self._calls += 1
+                    call_number = self._calls
+                if call_number <= 2:
+                    # Si la copia fuera secuencial, la barrera expiraría.
+                    self._barrier.wait(timeout=3.0)
+                return self._delegate.copy_verified(
+                    source_path, staging_path, final_path, cancel_check=cancel_check
+                )
+
+        result = self._run(self._runner(ConcurrentCopier(), copy_workers=2))
+        self.assertTrue(result.succeeded)
+        self.assertEqual(result.files_copied, 3)
+        assert result.manifest_path is not None
+        manifest = load_manifest(Path(result.manifest_path))
+        self.assertEqual(
+            [entry.relative_path for entry in manifest.entries],
+            ["a.txt", "sub/b.txt", "c.txt"],
+        )
+
+    def test_network_failure_aborts_fast_instead_of_trying_all_files(self) -> None:
+        class FakeWinError53(OSError):
+            winerror = 53
+
+        class NetworkFailCopier:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def copy_verified(
+                self, source_path, staging_path, final_path, *, cancel_check=None
+            ):
+                self.calls += 1
+                cause = FakeWinError53("The network path was not found")
+                raise BackupCopyError(
+                    f"Error al copiar {source_path}: [WinError 53] "
+                    "The network path was not found"
+                ) from cause
+
+        copier = NetworkFailCopier()
+        result = self._run(self._runner(copier, copy_workers=1))
+        self.assertEqual(result.status, RunStatus.FALLO)
+        self.assertEqual(result.error_type, "BackupNetworkError")
+        self.assertIn("Se perdió la conexión con el destino", result.error_message or "")
+        self.assertEqual(copier.calls, 1)
+        assert result.run_dir is not None
+        self.assertTrue((Path(result.run_dir) / "FALLO.txt").is_file())
+        self.assertIsNone(self.history.latest_baseline("respaldo-semanal"))
+
+    def test_errno_network_failure_is_detected_too(self) -> None:
+        import errno
+
+        class UnreachableCopier:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def copy_verified(
+                self, source_path, staging_path, final_path, *, cancel_check=None
+            ):
+                self.calls += 1
+                raise BackupCopyError("Error al copiar") from OSError(
+                    errno.ENETUNREACH, "Network is unreachable"
+                )
+
+        for index in range(6):
+            self._write(
+                self.source_docs / f"extra-{index}.txt",
+                f"contenido extra {index}",
+                BASE_MTIME + 40_000_000 + index,
+            )
+        copier = UnreachableCopier()
+        result = self._run(self._runner(copier, copy_workers=2))
+        self.assertEqual(result.status, RunStatus.FALLO)
+        self.assertEqual(result.error_type, "BackupNetworkError")
+        # Hay 9 archivos; al abortar solo se intentan unos pocos, no todos.
+        self.assertLessEqual(copier.calls, 4)
 
     def test_cancelled_before_start_records_failure_and_keeps_no_manifest(self) -> None:
         request = BackupRequest(

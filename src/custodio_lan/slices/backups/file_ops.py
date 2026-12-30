@@ -24,7 +24,38 @@ from custodio_lan.slices.backups.models import (
     SourceSpec,
 )
 
-DEFAULT_CHUNK_SIZE = 1024 * 1024  # 1 MiB
+DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024  # 4 MiB
+
+# Carpetas y archivos reconstruibles, dependencias o metadatos del sistema que
+# no aportan valor al respaldo y multiplican el número de archivos pequeños.
+IGNORED_DIR_NAMES: frozenset[str] = frozenset(
+    {
+        "node_modules",
+        "__pycache__",
+        ".git",
+        ".hg",
+        ".svn",
+        ".venv",
+        "venv",
+        ".cache",
+        ".next",
+        ".nuxt",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".turbo",
+        ".parcel-cache",
+        ".pnpm-store",
+        ".yarn",
+        "bower_components",
+        "$RECYCLE.BIN",
+        "System Volume Information",
+    }
+)
+IGNORED_FILE_NAMES: frozenset[str] = frozenset(
+    {".ds_store", "thumbs.db", "desktop.ini"}
+)
+_IGNORED_DIRS_CASEFOLD = frozenset(name.casefold() for name in IGNORED_DIR_NAMES)
 
 
 def _is_link_like(path: Path) -> bool:
@@ -60,6 +91,7 @@ def scan_source(source: SourceSpec) -> ScanResult:
 
     files: list[ScannedFile] = []
     skipped_links = 0
+    skipped_ignored = 0
     try:
         for dirpath, dirnames, filenames in os.walk(
             base, topdown=True, onerror=_raise_walk_error, followlinks=False
@@ -67,13 +99,18 @@ def scan_source(source: SourceSpec) -> ScanResult:
             current = Path(dirpath)
             allowed_dirs: list[str] = []
             for dirname in sorted(dirnames):
-                if _is_link_like(current / dirname):
+                if dirname.casefold() in _IGNORED_DIRS_CASEFOLD:
+                    skipped_ignored += 1
+                elif _is_link_like(current / dirname):
                     skipped_links += 1
                 else:
                     allowed_dirs.append(dirname)
             dirnames[:] = allowed_dirs
 
             for filename in sorted(filenames):
+                if filename.casefold() in IGNORED_FILE_NAMES:
+                    skipped_ignored += 1
+                    continue
                 full_path = current / filename
                 if _is_link_like(full_path):
                     skipped_links += 1
@@ -104,7 +141,11 @@ def scan_source(source: SourceSpec) -> ScanResult:
         raise BackupScanError(f"No se pudo recorrer la carpeta de origen {base}: {exc}") from exc
 
     files.sort(key=lambda item: (item.source_id, item.relative_path))
-    return ScanResult(files=tuple(files), skipped_links=skipped_links)
+    return ScanResult(
+        files=tuple(files),
+        skipped_links=skipped_links,
+        skipped_ignored=skipped_ignored,
+    )
 
 
 def _check_cancelled(cancel_check: Callable[[], bool] | None) -> None:
